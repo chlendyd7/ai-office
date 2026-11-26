@@ -64,6 +64,11 @@ button.sm{padding:2px 9px;font-size:12px}
   <section>
     <div class="card"><h3>새 프로젝트</h3>
       <label>오피스</label><select id="n-office"></select>
+      <div id="n-intake" hidden>
+        <div id="n-drop" class="drop">공고·문항 <b>이미지</b>를 끌어놓으면 회사·직무·문항을 채워 줍니다 <u>(클릭해서 고르기, 여러 장 가능)</u><input id="n-file" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif" style="display:none"></div>
+        <label for="n-mode">이미지 읽는 방법</label><select id="n-mode"><option value="fake">가짜 (무료, 늘 같은 가짜 결과 — 화면 시험용)</option><option value="hchat">실제 게이트웨이 (과금, 이미지 한 장에 약 $0.006)</option></select>
+        <div id="n-msg" class="muted" style="font-size:12px;margin:4px 0 8px"></div>
+      </div>
       <div id="n-fields"></div>
       <p style="margin:10px 0 0"><button id="n-create" type="button">만들기</button> <span id="n-err" class="err"></span></p>
     </div>
@@ -106,6 +111,64 @@ const say = (t, bad) => { $('#hdr-msg').innerHTML = t ? `<span class="${bad ? 'e
 function renderNew() {
   const o = offices[$('#n-office').value]; officeKey = o.key;
   $('#n-fields').innerHTML = o.brief_fields.map(f => fieldHtml(f, '', 'n')).join('');
+  $('#n-intake').hidden = !o.intake;
+}
+
+/* ---------- a new project from pictures: the model's reading is a proposal, the person corrects it, then the project is made ---------- */
+let proposal = null;
+try { if (localStorage.getItem('intakeMode')) $('#n-mode').value = localStorage.getItem('intakeMode'); } catch (e) { /* private window: the default stays */ }
+$('#n-mode').onchange = () => { try { localStorage.setItem('intakeMode', $('#n-mode').value); } catch (e) { /* not remembered */ } };
+$('#n-drop').onclick = () => $('#n-file').click();
+$('#n-file').onchange = e => { readPictures([...e.target.files]); e.target.value = ''; };
+['dragenter', 'dragover'].forEach(ev => $('#n-drop').addEventListener(ev, e => { e.preventDefault(); $('#n-drop').classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => $('#n-drop').addEventListener(ev, e => { e.preventDefault(); $('#n-drop').classList.remove('over'); }));
+$('#n-drop').addEventListener('drop', e => readPictures([...e.dataTransfer.files]));
+async function readPictures(files) {
+  const imgs = files.filter(f => f.type.startsWith('image/'));
+  if (!imgs.length) { $('#n-msg').textContent = '이미지 파일(PNG·JPG·WEBP·GIF)만 읽을 수 있습니다'; return; }
+  const mode = $('#n-mode').value;
+  if (mode === 'hchat' && !confirm(`실제 게이트웨이로 이미지 ${imgs.length}장을 읽습니다 (과금, 모델 claude-sonnet-5, 예산 최대 $0.10). 시작할까요?`)) return;
+  $('#n-msg').textContent = `이미지 ${imgs.length}장을 읽는 중… (수 초~수십 초)`;
+  try {
+    const images = await Promise.all(imgs.map(async f => ({filename: f.name, data: await readB64(f)})));
+    proposal = await call('POST', '/api/projects/intake', {office: officeKey, images, mode, confirm_real: mode === 'hchat'});
+    libRes = await call('GET', '/api/library/resources');
+    view = null; reviewing = null; await loadList(); renderProposal();
+    $('#n-msg').textContent = `읽기 완료 · $${proposal.cost_usd.toFixed(4)} — 오른쪽 제안을 확인하세요`;
+  } catch (e) { $('#n-msg').textContent = '읽지 못했습니다: ' + e.message; }
+}
+function renderProposal() {
+  const o = offices[officeKey], p = proposal, kind = o.deliverable_kinds[o.intake.kind];
+  const nLib = libRes.filter(r => r.review_status === 'verified').length;
+  $('#detail').innerHTML = `<div class="card"><h3>새 프로젝트 제안 — 이미지에서 읽은 내용</h3>
+    <div class="unv">모델이 이미지를 읽은 결과입니다. <b>틀린 곳을 고친 뒤</b> 만들면 아래 글이 이 프로젝트의 직무 설명(검수 완료)이 됩니다. 코드는 회사·직무·문항이 읽은 글 안에 실제로 있는지만 확인했고, 글자를 제대로 읽었는지는 이미지와 직접 비교하세요.
+      ${p.warnings.length ? '<ul style="margin:6px 0 0;padding-left:18px">' + p.warnings.map(w => `<li>${esc(w)}</li>`).join('') + '</ul>' : ''}</div>
+    <div id="p-brief">${o.brief_fields.map(f => fieldHtml(f, p.brief[f.name] || '', 'p')).join('')}</div>
+    <label for="p-text">읽은 글 (직무 설명으로 저장)</label><textarea id="p-text" style="min-height:240px">${esc(p.transcript)}</textarea>
+    <h3 style="margin-top:14px">${esc(kind.label)} (${p.items.length})</h3>
+    ${p.items.map((it, i) => `<div class="dl" data-i="${i}"><div class="dl-head"><b>${i + 1}.</b><span class="sp"></span><button class="ghost sm" data-pact="drop-item">빼기</button></div>
+      <label>원문</label><textarea data-f="title">${esc(it.title)}</textarea>
+      ${it.limit_text ? `<div class="muted" style="font-size:12px">이미지에 적힌 제한: “${esc(it.limit_text)}”</div>` : ''}
+      <div class="row">${kind.spec_fields.filter(f => f.type !== 'textarea').map(f => `<div>${fieldHtml(f, it.spec[f.name], 'q' + i)}</div>`).join('')}</div></div>`).join('') || '<div class="muted">읽은 문항이 없습니다. 만든 뒤 프로젝트 화면에서 추가할 수 있습니다.</div>'}
+    <label style="display:flex;gap:8px;align-items:center;color:var(--text);margin-top:12px"><input type="checkbox" id="p-attach" style="width:auto" ${nLib ? 'checked' : 'disabled'}> 내 자료실의 검수 완료 자료 ${nLib}개를 모두 근거로 연결</label>
+    <p style="margin:12px 0 0"><button class="ok" data-pact="create">프로젝트 만들기</button> <button class="ghost" data-pact="cancel">취소</button> <span id="p-err" class="err"></span></p></div>`;
+}
+$('#detail').addEventListener('click', async e => {
+  const b = e.target.closest('[data-pact]'); if (!b || !proposal) return;
+  if (b.dataset.pact === 'cancel') { proposal = null; view = null; return render(); }
+  if (b.dataset.pact === 'drop-item') { const i = +b.closest('.dl').dataset.i; collectProposal(); proposal.items.splice(i, 1); return renderProposal(); }
+  if (b.dataset.pact === 'create') {
+    collectProposal();
+    try {
+      const v = await call('POST', '/api/projects/from-intake', {office: officeKey, brief: proposal.brief, jd_text: proposal.transcript, intake_run_id: proposal.run_id,
+        items: proposal.items.map(it => ({title: it.title, spec: it.spec})), attach_library: $('#p-attach').checked});
+      proposal = null; await openProject(v.project.id); say('프로젝트를 만들었습니다');
+    } catch (err) { $('#p-err').textContent = err.message; }
+  }
+});
+function collectProposal() {  // what the person has corrected in the form goes back into the proposal
+  proposal.brief = readFields($('#p-brief')); proposal.transcript = $('#p-text').value;
+  proposal.items = [...document.querySelectorAll('#detail .dl[data-i]')].map(card => { const f = readFields(card), title = f.title; delete f.title; return {title, limit_text: '', spec: f}; });
 }
 async function loadList() {
   list = await call('GET', '/api/projects?office=' + encodeURIComponent(officeKey));

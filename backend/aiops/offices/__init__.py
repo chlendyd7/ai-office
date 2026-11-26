@@ -30,6 +30,7 @@ class Office:
     build_input: Callable[[dict, dict, dict], dict] | None = None  # (project, deliverable, snapshot) -> the workflow input of one run
     research_subject: Callable[[dict], dict] | None = None  # project -> {"company", "role"} to research; None = this office does not research
     research_role: str = ""  # the role a finished research gets when it joins the project
+    intake: dict = field(default_factory=dict)  # a new project from pictures: {"prompt", "brief_fields", "kind", "resource_name", "parse_item"}; {} = not supported
     status_of: Callable[[dict], dict] | None = None  # project view (without status) -> {"key", "label", "stages", "needs_you", "deliverables"}
     match_jd_role: str = ""  # matching: resources of this role say what is asked for ('' = this office does not match)
     match_evidence_role: str = ""  # ... resources of this role are the applicant's own material
@@ -65,6 +66,7 @@ class Office:
                 "default_library_role": self.default_library_role or self.resource_roles[0],
                 "default_own_role": self.default_own_role or self.resource_roles[0],
                 "agents": self.agents, "run_settings_fields": self.run_settings_fields,
+                "intake": {"brief_fields": self.intake["brief_fields"], "kind": self.intake["kind"]} if self.intake else None,
                 "deliverable_kinds": {k: {"label": v["label"], "workflow": v["workflow"], "spec_fields": v["spec_fields"]} for k, v in self.deliverable_kinds.items()}}
 
     def status(self, view: dict) -> dict:

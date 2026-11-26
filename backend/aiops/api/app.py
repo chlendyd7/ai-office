@@ -21,7 +21,7 @@ from ..core.convert import DEFAULT_MAX_COST_USD, DEFAULT_MODEL, convert, estimat
 from ..core.extract import ExtractError, analyze, bad_pages, check_length, ok_text, skip_warnings
 from ..core.jobqueue import JobQueue, Worker
 from ..core.library import Library, parse_import
-from ..core import matching as matching_mod
+from ..core import intake as intake_mod, matching as matching_mod
 from ..core.pricing import load_prices, read_pricing_file
 from ..core.projects import Projects
 from ..core.research import estimate_max_usd as estimate_research_usd, research
@@ -35,7 +35,7 @@ from ..workflows import REGISTRY
 BACKEND = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).parent / "static"
 PRICING_FILE = BACKEND / "pricing.json"
-INTERNAL_WORKFLOWS = {"convert", "research", "match"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
+INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
 
 
 class StartReq(BaseModel):
@@ -112,6 +112,33 @@ class ProjectUpdateReq(BaseModel):
 
 class ResearchReq(BaseModel):
     confirm_real: bool = False  # web search on the real gateway costs money: it must be asked for on purpose
+
+
+class IntakeImage(BaseModel):
+    filename: str
+    data: str  # base64
+
+
+class IntakeReq(BaseModel):
+    office: str
+    images: list[IntakeImage]
+    mode: str = "fake"  # a project does not exist yet, so the way to read is chosen here; free by default
+    model: str = intake_mod.DEFAULT_MODEL
+    confirm_real: bool = False
+
+
+class IntakeItem(BaseModel):
+    title: str
+    spec: dict = {}
+
+
+class FromIntakeReq(BaseModel):
+    office: str
+    brief: dict
+    jd_text: str = ""
+    items: list[IntakeItem] = []
+    attach_library: bool = False  # connect all my verified library resources (their default role)
+    intake_run_id: str = ""
 
 
 class AnswersReq(BaseModel):
@@ -685,6 +712,54 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         brief = clean(office.clean_brief, req.brief)
         settings = clean(office.clean_settings, req.settings)
         pid = clean(projects.create_project, office.key, req.title or office.title_for(brief), brief, req.notes, settings)
+        return project_view(pid)
+
+    @app.post("/api/projects/intake")
+    def projects_intake(req: IntakeReq):
+        """Read pictures (a posting, the questions) into a PROPOSAL for a new project. Nothing is created: the person corrects the
+        proposal and then asks for the project (`from-intake`). What the model said is checked against its own transcript (core/intake.py)."""
+        office = office_or_400(req.office)
+        if not office.intake:
+            raise HTTPException(400, f"office {office.key!r} cannot start a project from pictures")
+        try:
+            images = [{"filename": i.filename, "data": base64.b64decode(i.data)} for i in req.images]
+        except (ValueError, TypeError):
+            raise HTTPException(400, "이미지 데이터를 읽을 수 없습니다 (base64)")
+        if req.mode == "hchat" and not req.confirm_real:
+            worst = intake_mod.estimate_max_usd(len(images), req.model, eng.prices)
+            raise HTTPException(400, f"실제 LLM 호출은 비용이 듭니다 (이미지 {len(images)}장, 모델 {req.model}, 최악 약 ${worst}). confirm_real=true 로 확인해 주세요")
+        return clean(intake_mod.intake, store=store, llm_factory=eng.llm_factory, prices=eng.prices, images=images, prompt=office.intake["prompt"],
+                     brief_fields=office.intake["brief_fields"], parse_item=office.intake["parse_item"], model=req.model, mode=req.mode)
+
+    @app.post("/api/projects/from-intake")
+    def projects_from_intake(req: FromIntakeReq):
+        """Create the project the person confirmed in the form. The text they read and corrected is the project's job description (a person
+        has checked it, so it is verified); each item becomes a deliverable. All or nothing."""
+        office = office_or_400(req.office)
+        if not office.intake:
+            raise HTTPException(400, f"office {office.key!r} cannot start a project from pictures")
+        brief = clean(office.clean_brief, req.brief)
+        kind = office.intake["kind"]
+        specs = [(it.title, clean(office.clean_spec, kind, it.spec)) for it in req.items]
+        pid = clean(projects.create_project, office.key, office.title_for(brief), brief, "", clean(office.clean_settings, {}))
+        try:
+            role = office.default_own_role
+            if req.jd_text.strip():
+                rid = projects.add_own_resource(pid, office.intake["resource_name"], req.jd_text, role, source_name="image", source_type="image", converted_by="llm",
+                                                convert_run_id=req.intake_run_id, meta={"intended_role": role, "checked_in_form": True})
+                projects.library.update_resource(rid, verified=True)  # read and corrected by a person in the form
+                projects.attach_resource(pid, rid, role)
+            for title, spec in specs:
+                projects.add_deliverable(pid, kind, title, spec)
+            if req.attach_library:
+                for r in projects.library.list_resources():
+                    if r["review_status"] == "verified":
+                        projects.attach_resource(pid, r["id"], office.default_library_role)
+        except BaseException as e:
+            projects.delete_project(pid)  # no half-made project
+            if isinstance(e, ValueError):
+                raise HTTPException(400, str(e))
+            raise
         return project_view(pid)
 
     @app.get("/api/projects/{project_id}")

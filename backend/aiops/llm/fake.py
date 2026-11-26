@@ -30,7 +30,12 @@ class FakeLLM:
                    {"url": "https://example.com/fake-source-2", "title": f"{company} 소식 (가짜)", "page_age": ""}]
             return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text), searches=1, queries=[f"{company} 소개"], sources=src,
                              segments=[{"text": f"{company}의 사업 개요 (가짜 조사).", "cites": [src[0]["url"]]}, {"text": "추가로 확인되지 않은 내용도 있다.", "cites": []}])
-        if purpose == "match":  # the first three lines of the job description become requirements; only the first one finds support in the material
+        if purpose == "intake":  # cannot read a picture: a clearly fake, fixed reading, so the form and the flow can be tried for free
+            transcript = ("=== 이미지 1 ===\n(가짜 읽기) 채용 공고\n회사: 가짜회사\n직무: 가짜직무\n"
+                          "1. 지원동기를 서술하시오 (800자 이내, 공백 포함)\n2. 협업 경험을 쓰시오 (공백 제외 500자)")
+            text = json.dumps({"transcript": transcript, "company": "가짜회사", "role": "가짜직무", "items": [
+                {"title": "지원동기를 서술하시오", "limit_text": "800자 이내, 공백 포함"}, {"title": "협업 경험을 쓰시오", "limit_text": "공백 제외 500자"}]}, ensure_ascii=False)
+        elif purpose == "match":  # the first three lines of the job description become requirements; only the first one finds support in the material
             lines = [" ".join(l.split()) for l in meta.get("jd", "").splitlines() if l.strip()][:3]
             first = " ".join(next(iter(meta.get("evidence") or [{"text": ""}]))["text"].split())[:30]
             reqs = [{"requirement": f"요구 {i + 1}: {l[:30]}", "jd_quote": l, "gap": "" if i == 0 else f"{l[:20]} 관련 경험을 알려 주세요",
