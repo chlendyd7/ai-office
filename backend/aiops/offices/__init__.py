@@ -30,6 +30,7 @@ class Office:
     build_input: Callable[[dict, dict, dict], dict] | None = None  # (project, deliverable, snapshot) -> the workflow input of one run
     research_subject: Callable[[dict], dict] | None = None  # project -> {"company", "role"} to research; None = this office does not research
     research_role: str = ""  # the role a finished research gets when it joins the project
+    status_of: Callable[[dict], dict] | None = None  # project view (without status) -> {"key", "label", "stages", "needs_you", "deliverables"}
     match_jd_role: str = ""  # matching: resources of this role say what is asked for ('' = this office does not match)
     match_evidence_role: str = ""  # ... resources of this role are the applicant's own material
     match_answers: dict = field(default_factory=dict)  # ... what the human's answers to the gaps are stored as: {"role", "name"}
@@ -65,6 +66,12 @@ class Office:
                 "default_own_role": self.default_own_role or self.resource_roles[0],
                 "agents": self.agents, "run_settings_fields": self.run_settings_fields,
                 "deliverable_kinds": {k: {"label": v["label"], "workflow": v["workflow"], "spec_fields": v["spec_fields"]} for k, v in self.deliverable_kinds.items()}}
+
+    def status(self, view: dict) -> dict:
+        """Where the project stands, from the record (see the office's `status_of`)."""
+        if not self.status_of:
+            return {"key": "ready", "label": "", "stages": [], "needs_you": [], "deliverables": [], "blocking": []}
+        return self.status_of(view)
 
     def clean_settings(self, raw: dict) -> dict:
         """Settings with every default filled in, so a screen always shows what will actually be used."""

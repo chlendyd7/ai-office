@@ -68,6 +68,13 @@ textarea{width:100%;min-height:64px;resize:vertical;margin-top:12px;background:v
 .usage .meter i{display:block;height:100%;background:var(--done)}
 .usage .meter.hot i{background:var(--err)}
 .sp{flex:1}
+.card h2 .mini{float:right;padding:2px 9px;font-size:11px;letter-spacing:0;text-transform:none}
+.pj .sts{margin:4px 0 0}
+.st{display:inline-block;font-size:10px;color:var(--c);border:1px solid color-mix(in srgb,var(--c) 45%,transparent);border-radius:999px;padding:0 6px;margin:0 3px 2px 0;white-space:nowrap}
+.pjd .srow{display:flex;gap:8px;align-items:baseline;padding:3px 0;font-size:13px}.pjd .srow small{color:var(--dim)}
+.pjd .qrow{display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line);font-size:13px}
+.pjd .qrow .qt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pjd .qrow small{color:var(--dim)}
+.pjd .qrow button{padding:3px 10px;font-size:12px}
 .dh .opsb{margin-left:auto;padding:3px 10px;font-size:12px}
 #modal{position:fixed;inset:0;background:rgba(5,4,10,.72);display:flex;align-items:center;justify-content:center;z-index:50}
 #modal[hidden]{display:none}
@@ -96,7 +103,7 @@ textarea{width:100%;min-height:64px;resize:vertical;margin-top:12px;background:v
     <span id="qchip" class="stat" style="cursor:pointer" title="연속 운영 상태 (클릭: AI Ops 팝업에서 큐 관리)"><i style="--c:#8e98b0"></i><b id="qtxt" style="font-size:13px">연속 운영: 꺼짐</b></span>
     <button id="qtoggle" hidden></button>
     <button id="opsbtn" title="프롬프트·응답 전문, 설정, 비교, 새 실행 등 (팝업)">AI Ops</button>
-    <button id="pjbtn" title="프로젝트: 지원할 회사·문항·자료를 모으는 화면 (새 탭)" onclick="window.open('/projects','_blank')">프로젝트</button>
+    <button id="pjbtn" title="프로젝트: 지원할 회사·문항·자료를 모으는 화면 (팝업)">프로젝트</button>
   </div>
 </header>
 <main>
@@ -110,7 +117,10 @@ textarea{width:100%;min-height:64px;resize:vertical;margin-top:12px;background:v
     </section>
     <section class="card" id="detail"><div class="empty">오른쪽에서 실행을 선택하세요</div></section>
   </div>
-  <aside><div class="card"><h2>결정 대기 / 이력</h2><div id="list"><div class="empty">실행 기록 없음</div></div></div></aside>
+  <aside>
+    <div class="card" id="pjcard"><h2>프로젝트 <button id="pjnew" class="mini" title="공고·문항·자료를 넣어 새 프로젝트를 만듭니다">＋ 새 프로젝트</button></h2><div id="pjlist"><div class="empty">프로젝트 없음 — ＋ 새 프로젝트</div></div></div>
+    <div class="card" style="margin-top:16px"><h2>결정 대기 / 이력</h2><div id="list"><div class="empty">실행 기록 없음</div></div></div>
+  </aside>
 </main>
 <div id="modal" hidden>
   <div class="mbox" role="dialog" aria-label="AI Ops">
@@ -191,6 +201,10 @@ function drawBG(){
       R(b,x,y+10-h,w,h,BOOK[Math.floor(rnd(r*90+k+3)*BOOK.length)]);x+=w+(rnd(k+r)>.85?2:0);k++}}
   R(b,222,56,96,16,'#5d6ca3');R(b,223,57,94,14,'#6b7bb0');R(b,222,56,96,1,'#8e9cd0');R(b,222,71,96,1,'#4a5788');
   for(let x=226;x<316;x+=6)R(b,x,60,2,1,'#7d8cc2');
+  // 프로젝트 데스크: 의뢰를 접수하는 곳 (클릭하면 프로젝트 팝업)
+  R(b,233,98,78,3,'rgba(0,0,0,.14)');R(b,232,88,78,9,'#9a6b42');R(b,232,88,78,1,'#b88257');R(b,232,97,78,2,'#6e4a2c');
+  R(b,240,79,14,9,'#1c2029');R(b,246,87,2,2,'#2a2f3a');R(b,242,81,10,2,'#4a7fa6');R(b,242,84,6,1,'#cfd6e3');
+  [['#f2d45c',262],['#7fd1a8',274],['#f29ab0',286],['#8fb8f2',298]].forEach(([c,x])=>{R(b,x,90,8,6,c);R(b,x,90,8,1,'rgba(255,255,255,.45)')});
   // 휴게실
   R(b,222,136,96,42,'#8e5251');R(b,223,137,94,40,'#a2605f');R(b,222,136,96,1,'#c27d7a');
   R(b,230,130,50,3,'rgba(0,0,0,.14)');
@@ -414,7 +428,7 @@ function draw(t){
   pill(TEAMS.plan.name,54*S,31*S,{size:9,bg:TEAMS.plan.col,fg:'#1d1426'});
   pill(TEAMS.res.name,145*S,31*S,{size:9,bg:TEAMS.res.col,fg:'#2a2208'});
   pill(TEAMS.dev.name,108*S,83*S,{size:9,bg:TEAMS.dev.col,fg:'#1d1a24'});
-  pill('자료실',270*S,76*S,{size:10});pill('휴게실',270*S,176*S,{size:10});pill('결정권자 (사람)',184*S,154*S,{size:10,dot:'#d4b24c'});
+  pill('자료실',270*S,76*S,{size:10});pill('프로젝트',271*S,104*S,{size:10});pill('휴게실',270*S,176*S,{size:10});pill('결정권자 (사람)',184*S,154*S,{size:10,dot:'#d4b24c'});
   for(const a of all){
     if(a.id!=='orch')pill(a.name,a.x*S,(a.y+5)*S,{dot:TEAMS[a.team].col});
     bubble(a,t);
@@ -445,7 +459,7 @@ function watch(id){
   es.addEventListener('activity',e=>applyActivity(JSON.parse(e.data)));
 }
 function select(id,byUser){
-  cur=id;if(byUser)manual=true;lastKey='';
+  cur=id;if(byUser){manual=true;detailMode='run';curPj='';loadProjects().catch(()=>{})}lastKey='';
   watch(id);refresh();
 }
 
@@ -470,7 +484,7 @@ async function loadList(){
 $('list').onclick=e=>{const el=e.target.closest('.item');if(el)select(el.dataset.id,true)};
 
 async function loadDetail(){
-  if(!cur)return;
+  if(!cur||detailMode==='project')return;  // the project's own card is showing
   const v=await api(`/api/office/runs/${encodeURIComponent(cur)}`);
   const key=JSON.stringify(v);
   if(key===lastKey)return;  // don't clobber the comment box while typing
@@ -502,14 +516,52 @@ function openFrame(url,title){
   $('mframe').src=url;$('mnew').href=url;$('modal').hidden=false;
 }
 function openOps(runId){openFrame('/ops'+(runId?'#'+encodeURIComponent(runId):''),'AI Ops')}
-function closeOps(){$('modal').hidden=true;$('mframe').src='about:blank'}
+function closeOps(){$('modal').hidden=true;$('mframe').src='about:blank';loadProjects().catch(()=>{})}  // whatever was done inside shows in the queue at once
 
-/* 자료실: the bookshelf room on the floor opens "my resources" in the same popup */
-const LIB_BOX={x:222,y:8,w:96,h:64};  // floor coordinates (320x180), shelf + label
-const inLib=e=>{const r=view.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*W,y=(e.clientY-r.top)/r.height*H;
-  return x>=LIB_BOX.x&&x<=LIB_BOX.x+LIB_BOX.w&&y>=LIB_BOX.y&&y<=LIB_BOX.y+LIB_BOX.h};
-view.onclick=e=>{if(inLib(e))openFrame('/resources','자료실 — 내 리소스')};
-view.onmousemove=e=>{const on=inLib(e);view.style.cursor=on?'pointer':'';view.title=on?'자료실: 내 리소스 (클릭)':''};
+/* places on the floor that open a screen in the same popup (floor coordinates, 320x180) */
+const HOTSPOTS=[
+  {x:222,y:8,w:96,h:64,url:'/resources',title:'자료실 — 내 리소스',tip:'자료실: 내 리소스 (클릭)'},          // the bookshelf and its label
+  {x:228,y:80,w:88,h:30,url:'/projects',title:'프로젝트',tip:'프로젝트: 공고·문항·자료 넣기 (클릭)'}  // the project desk
+];
+const spotAt=e=>{const r=view.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*W,y=(e.clientY-r.top)/r.height*H;
+  return HOTSPOTS.find(s=>x>=s.x&&x<=s.x+s.w&&y>=s.y&&y<=s.y+s.h)};
+view.onclick=e=>{const s=spotAt(e);if(s)openFrame(s.url,s.title)};
+view.onmousemove=e=>{const s=spotAt(e);view.style.cursor=s?'pointer':'';view.title=s?s.tip:''};
+$('pjbtn').onclick=$('pjnew').onclick=()=>openFrame('/projects','프로젝트');
+
+/* project queue: where each project stands, from the record (GET /api/office/projects); creating one happens in the /projects popup */
+const PJC={waiting:'var(--acc)',running:'var(--work)',done:'var(--done)',blocked:'var(--err)',ready:'var(--dim)'};
+const STC={done:'var(--done)',wait:'var(--acc)',run:'var(--work)',todo:'var(--dim)',skip:'var(--dim)'};
+const STMARK={done:' ✓',wait:' !',run:' …',todo:'',skip:''};
+const QST={todo:'작성 전',running:'작성 중',waiting:'승인 대기',approved:'승인됨',failed:'실패',rejected:'반려됨'};
+const QSC={todo:'var(--dim)',running:'var(--work)',waiting:'var(--acc)',approved:'var(--done)',failed:'var(--err)',rejected:'var(--err)'};
+let pjs=[],curPj='',detailMode='run';
+async function loadProjects(){
+  pjs=await api('/api/office/projects');
+  $('pjlist').innerHTML=pjs.length?pjs.map(p=>{const s=p.status;
+    const who=s.needs_you.length?'내 차례: '+s.needs_you.map(n=>n.text).join(' · ')+' · ':s.key==='blocked'&&s.blocking[0]?s.blocking[0]+' · ':'';
+    return `<div class="item pj${p.id===curPj?' sel':''}" data-pj="${esc(p.id)}"><span class="chip" style="--c:${PJC[s.key]}">${esc(s.label)}</span><b>${esc(p.title)}</b>
+      <div class="sts">${s.stages.map(x=>`<span class="st" style="--c:${STC[x.state]}" title="${esc(x.note)}">${esc(x.label)}${STMARK[x.state]}</span>`).join('')}</div>
+      <small>${esc(who)}$${p.cost_usd.toFixed(4)}</small></div>`}).join(''):'<div class="empty">프로젝트 없음 — ＋ 새 프로젝트</div>';
+  if(detailMode==='project')renderProject();
+}
+function renderProject(){
+  const p=pjs.find(x=>x.id===curPj);
+  if(!p){$('detail').innerHTML='<div class="empty">프로젝트가 없습니다</div>';return}
+  const s=p.status;
+  $('detail').innerHTML=`<div class="pjd"><div class="dh"><b>${esc(p.title)}</b><span class="chip" style="--c:${PJC[s.key]}">${esc(s.label)}</span><button class="opsb" data-pjopen="${esc(p.id)}">프로젝트 열기</button></div>
+    <div class="usage"><span><b>$${p.cost_usd.toFixed(4)}</b> 사용 <small>(추정, 조사·매칭·작성 합계)</small></span></div>
+    <h2>단계</h2>${s.stages.map(x=>`<div class="srow"><span class="st" style="--c:${STC[x.state]}">${esc(x.label)}${STMARK[x.state]}</span><small>${esc(x.note||{done:'완료',run:'진행 중',todo:'아직'}[x.state]||'')}</small></div>`).join('')}
+    ${s.needs_you.length?`<div class="note"><b>내 차례</b> — ${s.needs_you.map(n=>esc(n.text)+(n.hard?'':' (선택)')).join(' · ')}</div>`:''}
+    ${s.key==='blocked'&&s.blocking.length?`<div class="note">시작하려면: ${esc(s.blocking[0])}</div>`:''}
+    <h2 style="margin-top:14px">문항 (${s.deliverables.length})</h2>
+    ${s.deliverables.map((d,i)=>`<div class="qrow"><b>${i+1}.</b><span class="chip" style="--c:${QSC[d.state]}">${QST[d.state]||esc(d.state)}</span><span class="qt" title="${esc(d.title)}">${esc(d.title)}</span>
+      <small>${d.chars!=null?d.chars+'자'+(d.max_chars?' / '+d.max_chars:''):''}${d.score!=null?' · '+d.score+'점':''}</small>
+      ${d.state==='waiting'&&d.run_id?`<button class="go" data-pjrun="${esc(d.run_id)}">결정하기</button>`:''}</div>`).join('')||'<div class="empty">문항이 없습니다 — 프로젝트 열기에서 추가하세요</div>'}</div>`;
+}
+$('pjlist').onclick=e=>{const el=e.target.closest('.item');if(!el)return;
+  curPj=el.dataset.pj;detailMode='project';loadProjects().catch(()=>{})};
+setInterval(()=>loadProjects().catch(()=>{}),5000);
 $('opsbtn').onclick=()=>openOps(cur);
 
 /* continuous operation: status chip + kill switch. Starting (and any restart after a budget/failure stop) happens in AI Ops */
@@ -536,10 +588,12 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modal').hidden)closeOps(
 addEventListener('message',e=>{if(e.origin===location.origin&&e.data&&e.data.aiops==='close')closeOps()});  // Esc pressed inside the Ops frame
 
 $('detail').onclick=async e=>{
+  if(e.target.dataset.pjopen)return openFrame('/projects#'+encodeURIComponent(e.target.dataset.pjopen),'프로젝트');
+  if(e.target.dataset.pjrun)return select(e.target.dataset.pjrun,true);  // to the decision screen of that run
   if(e.target.dataset.ops)return openOps(cur);
   const d=e.target.dataset.d;if(!d)return;
   const btns=$('detail').querySelectorAll('button');btns.forEach(b=>b.disabled=true);
-  try{await api(`/api/office/runs/${encodeURIComponent(cur)}/decision`,{decision:d,comment:$('comment').value});lastKey='';refresh()}
+  try{await api(`/api/office/runs/${encodeURIComponent(cur)}/decision`,{decision:d,comment:$('comment').value});lastKey='';refresh();loadProjects().catch(()=>{})}
   catch(err){$('derr').textContent=err.message;btns.forEach(b=>b.disabled=false)}
 };
 function refresh(){loadList().catch(()=>{});loadDetail().catch(()=>{});loadQueue().catch(()=>{})}

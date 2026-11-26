@@ -32,6 +32,77 @@ def check_career(brief: dict, deliverables: list[dict], resources: list[dict]) -
     return {"blocking": blocking, "warnings": warnings}
 
 
+STATUS_LABELS = {"waiting": "결정 필요", "running": "진행 중", "done": "완료", "blocked": "입력 필요", "ready": "시작 가능"}
+
+
+def status_of(v: dict) -> dict:
+    """Where a project stands, computed from what is on record (never stored, so it cannot disagree with the record).
+    `v`: the project view without its status. Stage states: done | wait (a person's turn) | run | todo | skip (optional, not done).
+    A person's turn is HARD when work cannot go on without it (an answer waiting for approval, a research note to check) and SOFT when
+    it is optional (unanswered matching questions, a table that is out of date): soft ones are shown but do not make the project 'waiting'."""
+    ds, runs, rd, roles = v["deliverables"], v.get("runs", {}), v["readiness"], {r["role"] for r in v["resources"]}
+    latest = lambda d: (runs.get(d["id"]) or [None])[0]  # newest first
+
+    rows = []
+    for d in ds:
+        r = latest(d)
+        if r and r["status"] == "running":
+            st = "running"
+        elif r and r["status"] == "awaiting_approval":
+            st = "waiting"
+        elif d["final_content"]:
+            st = "approved"
+        elif r and r["status"] in ("failed", "rejected"):
+            st = r["status"]
+        else:
+            st = "todo"
+        rows.append({"id": d["id"], "title": d["title"][:40], "state": st, "run_id": r["run_id"] if r else "", "chars": (d["final_meta"] or {}).get("chars"),
+                     "max_chars": d["spec"].get("max_chars"), "score": r["score"] if r else None})
+    n, ok = len(rows), sum(1 for x in rows if x["state"] == "approved")
+    waiting, running = sum(1 for x in rows if x["state"] == "waiting"), sum(1 for x in rows if x["state"] == "running")
+
+    material = ("done", "") if "evidence" in roles and "brief" in roles else ("todo", "근거 자료 없음" if "evidence" not in roles else "직무 설명 없음")
+    research = {"none": ("skip", "안 함 (선택)"), "unverified": ("wait", "조사 글 검수 대기"), "verified": ("done", "")}[v.get("research", "none")]
+    m = v.get("matching")
+    if not m:
+        matching = ("skip", "안 함 (선택)")
+    else:
+        open_n = sum(1 for q in m["requirements"] if q["status"] == "gap" and not (m["answers"].get(q["requirement"]) or "").strip())
+        matching = ("wait", "자료가 바뀜 — 다시 분석") if m["stale"] else ("wait", f"답변 {open_n}개 대기") if open_n else ("done", "")
+    if not n:
+        drafting = ("todo", "문항 없음")
+    elif ok == n:
+        drafting = ("done", f"{ok}/{n} 승인됨")
+    elif waiting:
+        drafting = ("wait", f"승인 대기 {waiting}문항 · {ok}/{n} 승인됨")
+    elif running:
+        drafting = ("run", f"작성 중 {running}문항 · {ok}/{n} 승인됨")
+    else:
+        drafting = ("todo", f"{ok}/{n} 승인됨")
+    stages = [{"key": k, "label": lab, "state": s[0], "note": s[1]} for k, lab, s in
+              (("material", "자료", material), ("company_research", "조사", research), ("matching", "매칭", matching), ("drafting", "작성", drafting))]
+
+    needs = []  # (text, hard)
+    if waiting:
+        needs.append({"text": f"승인 대기 {waiting}문항", "hard": True})
+    if research[0] == "wait":
+        needs.append({"text": research[1], "hard": True})
+    if matching[0] == "wait":
+        needs.append({"text": matching[1], "hard": False})
+    hard = any(x["hard"] for x in needs)
+    if hard:
+        key = "waiting"
+    elif running:
+        key = "running"
+    elif n and ok == n:
+        key = "done"
+    elif rd["blocking"]:
+        key = "blocked"
+    else:
+        key = "ready"
+    return {"key": key, "label": STATUS_LABELS[key], "stages": stages, "needs_you": needs, "deliverables": rows, "blocking": rd["blocking"][:1]}
+
+
 SETTINGS_FIELDS = [
     {"name": "mode", "label": "LLM", "type": "select", "options": ["fake", "hchat"], "default": "fake",
      "option_labels": {"fake": "가짜 (무료, 시험용)", "hchat": "실제 게이트웨이 (과금)"}},
@@ -125,6 +196,7 @@ CAREER = Office(
     build_input=build_input,
     research_subject=lambda project: {"company": project["brief"].get("company", ""), "role": project["brief"].get("role", "")},
     research_role="reference",  # background about the company, not the applicant's own facts nor the job description
+    status_of=status_of,
     match_jd_role="brief",
     match_evidence_role="evidence",
     match_answers={"role": "evidence", "name": "추가 정보 (직접 입력)"},  # what I told the system about my own experience: evidence like the rest

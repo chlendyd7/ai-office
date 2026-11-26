@@ -55,7 +55,7 @@ def test_the_office_declaration_is_what_a_screen_needs_and_is_plain_json(client)
 def test_creating_a_project_titles_it_from_the_brief_and_shows_what_is_missing(client):
     r = client.post("/api/projects", json={"office": "career", "brief": {"company": " A사 ", "role": "데이터 엔지니어", "junk": 1}}).json()
     assert r["project"]["title"] == "A사 · 데이터 엔지니어" and r["project"]["brief"] == {"company": "A사", "role": "데이터 엔지니어"}
-    assert r["status"] == "draft" and r["deliverables"] == [] and r["resources"] == []
+    assert r["status"]["key"] == "blocked" and r["deliverables"] == [] and r["resources"] == []
     assert r["readiness"]["blocking"] == ["자소서 문항이 없습니다", "근거로 쓸 내 리소스가 없습니다 (이력서·경험 정리를 붙이세요)"]
     assert client.post("/api/projects", json={"office": "career", "brief": {"company": "A사"}}).status_code == 400  # role is required
     assert client.post("/api/projects", json={"office": "code", "brief": {}}).status_code == 400

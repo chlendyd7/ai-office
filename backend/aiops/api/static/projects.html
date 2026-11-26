@@ -388,7 +388,12 @@ async function closeLibrary() {
 $('#open-lib').onclick = openLibrary;
 $('#rs-close').onclick = closeLibrary;
 $('#rs-modal').addEventListener('mousedown', e => { if (e.target.id === 'rs-modal') closeLibrary(); });
-addEventListener('keydown', e => { if (e.key === 'Escape' && libOpen()) closeLibrary(); });
+addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (libOpen()) return closeLibrary();  // the 자료실 popup closes first
+  // shown in a popup of the Office: keyboard focus lives in this frame, so forward Esc to the page around it
+  if (window.parent !== window && !e.target.closest('textarea,input,select')) parent.postMessage({aiops: 'close'}, location.origin);
+});
 addEventListener('message', e => { if (e.origin === location.origin && e.data && e.data.aiops === 'close') closeLibrary(); });
 
 /* ---------- start ---------- */

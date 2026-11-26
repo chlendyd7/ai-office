@@ -313,6 +313,17 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         return [{**{k: v[k] for k in ("run_id", "workflow", "status", "stop_reason", "job", "score", "rounds")},
                  "tokens": v["usage"]["tokens_in"] + v["usage"]["tokens_out"], "cost_usd": v["usage"]["cost_usd"]} for v in views]
 
+    @app.get("/api/office/projects")
+    def office_projects():
+        """The project queue the Office shows: title, where each project stands, what is waiting for a person, cost. No material, prompt,
+        response or final text (a question is cut to 40 characters) -- like the rest of the Office surface."""
+        out = []
+        for p in projects.list_projects():  # newest edit first
+            v = project_view(p["id"])
+            out.append({"id": p["id"], "title": p["title"], "office": p["office"], "updated_at": p["updated_at"], "cost_usd": v["cost_usd"], "status": v["status"]})
+        order = {"waiting": 0, "running": 1, "ready": 2, "blocked": 3, "done": 4}
+        return sorted(out, key=lambda x: order.get(x["status"]["key"], 5))  # stable: within a state, newest edit first
+
     @app.get("/api/office/runs/{run_id}")
     def office_run(run_id: str):
         return office_view(summarize(events_or_404(run_id)))
@@ -620,11 +631,12 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         ds, rs = projects.list_deliverables(project_id), projects.list_project_resources(project_id)
         office = office_or_400(p["office"])
         runs: dict[str, list[dict]] = {}
-        table = None
+        table, cost = None, 0.0
         for rid in store.runs_with("project_id", project_id):  # newest first
             ev = store.read(rid)
             table = table or matching_mod.matching_of(ev)  # the newest successful match is the project's current table
             sm = summarize(ev)
+            cost += sm["totals"]["cost_usd"]
             last = sm["scores"][-1] if sm["scores"] else None
             runs.setdefault(ev[0].get("deliverable_id", ""), []).append({
                 "run_id": rid, "status": sm["status"], "stop_reason": sm["stop_reason"], "rounds": sm["rounds"], "cost_usd": sm["totals"]["cost_usd"],
@@ -639,8 +651,11 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             open_gaps = sum(1 for r in table["requirements"] if r["status"] == "gap" and not answers.get(r["requirement"]))
             if open_gaps:
                 ready = {**ready, "warnings": [*ready["warnings"], f"매칭표에서 근거 없는 요구사항 {open_gaps}개에 아직 답하지 않았습니다 (답하지 않으면 그 내용은 글에 쓰이지 않습니다)"]}
-        return {"project": p, "deliverables": ds, "resources": rs, "status": "draft", "runs": runs,
-                "settings": office.clean_settings(p["settings"]), "readiness": ready, "matching": matching}
+        notes = [r for r in projects.library.list_resources(project_id) if r["source_type"] == "research"]
+        research = "none" if not notes else "verified" if any(r["review_status"] == "verified" for r in notes) else "unverified"
+        view = {"project": p, "deliverables": ds, "resources": rs, "runs": runs, "settings": office.clean_settings(p["settings"]), "readiness": ready,
+                "matching": matching, "research": research, "cost_usd": round(cost, 6)}
+        return {**view, "status": office.status(view)}  # computed from the record, never stored
 
     def match_material(p: dict, office) -> tuple[list[dict], list[dict]]:
         """The texts matching works from: what the project's job description says, and the applicant's own material (not the answers
