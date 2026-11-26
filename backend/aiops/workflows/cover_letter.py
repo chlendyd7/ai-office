@@ -134,9 +134,22 @@ def _grounded(inp: dict) -> bool:
     return bool(inp.get("evidence"))
 
 
+AVOID_NOTE = ("[다른 문항에서 이미 쓴 내용] 같은 경험·사례를 다시 쓰지 말고, [근거 자료]에서 아직 쓰지 않은 다른 경험을 고르세요. "
+              "고를 다른 경험이 없으면 같은 경험이라도 다른 면(역할, 배운 점, 직무와의 연결)을 쓰세요.\n")
+
+
+def _avoid_text(inp: dict) -> str:
+    """The other answers of the project, in short. Shown to the writer only: it is NOT among the texts a draft may draw facts from (_allowed_texts),
+    so a figure a model once wrote in another answer does not become 'allowed' by being repeated."""
+    if not inp.get("avoid"):
+        return ""
+    return AVOID_NOTE + "".join(f"- 문항 \"{a['title']}\": {a['text']}\n" for a in inp["avoid"])
+
+
 def _context_values(inp: dict) -> dict:
+    guidance = (f"[작성 지침] {inp['guidance']}\n" if inp.get("guidance") else "") + _avoid_text(inp)
     return {"company": inp.get("company", ""), "jd": inp.get("jd") or "(직무 설명 없음)",
-            "evidence": format_evidence(inp["evidence"]) if _grounded(inp) else "", "guidance": f"[작성 지침] {inp['guidance']}\n" if inp.get("guidance") else ""}
+            "evidence": format_evidence(inp["evidence"]) if _grounded(inp) else "", "guidance": guidance}
 
 
 def _writer_prompt(inp: dict, draft: str, feedback: str, template: str | None = None) -> str:

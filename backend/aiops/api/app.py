@@ -910,7 +910,8 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         if settings["mode"] == "hchat" and not confirm_real:
             raise HTTPException(400, f"실제 LLM 호출은 비용이 듭니다 (문항 하나 예산 ${settings['budget_usd']}). confirm_real=true 로 확인해 주세요")
         workflow = clean(office.kind, d["kind"])["workflow"]
-        inp = clean(office.input_for, p, d, clean(projects.snapshot_inputs, project_id))
+        taken = [a for a in project_facts(project_id)["_answers"] if a["id"] != deliverable_id] if settings["spread_material"] else []  # the other answers, so the material is spread over the questions
+        inp = clean(office.input_for, p, d, clean(projects.snapshot_inputs, project_id), taken)
         overrides = office.overrides_for(settings)
         refs = {role: settings[f"prompt_{role}"] for role in ("writer", "reviewer") if settings.get(f"prompt_{role}")}
         refs.update(prompt_refs or {})  # for this one run: try these prompts next to the project's

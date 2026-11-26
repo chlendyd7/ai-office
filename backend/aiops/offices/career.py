@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from ..core.evidence import select_evidence
+from ..core.evidence import select_evidence, used_passages
 from ..workflows.base import count_chars
 from . import Office
 
@@ -215,6 +215,7 @@ SETTINGS_FIELDS = [
     {"name": "pass_score", "label": "통과 점수 (0~10)", "type": "decimal", "default": 8.0, "min": 0, "max": 10},
     {"name": "max_rounds", "label": "라운드 상한 (문항 하나)", "type": "number", "default": 3},
     {"name": "budget_usd", "label": "예산 USD (문항 하나)", "type": "decimal", "default": 0.1, "min": 0.001, "max": 5},
+    {"name": "spread_material", "label": "(실험) 다른 문항에 이미 쓴 내용을 작성자에게 보여 주고 그 자료는 빼서 문항마다 다른 경험을 고르게 하기 — 짧은 이력서에서는 효과를 못 봄", "type": "bool", "default": False},
     {"name": "step_mode", "label": "라운드마다 멈춰서 확인 (단계 승인)", "type": "bool", "default": False},
     {"name": "model_researcher", "label": "회사 조사 모델", "type": "text", "default": "claude-haiku-4-5"},
     {"name": "research_searches", "label": "회사 조사 검색 횟수 상한 (검색 1회 ≈ 입력 약 1.9만 토큰)", "type": "number", "default": 3, "min": 1, "max": 5},
@@ -256,21 +257,30 @@ def run_overrides(s: dict) -> dict:
 EVIDENCE_CHARS = 6000  # how much of the user's material one prompt carries
 
 
-def build_input(project: dict, d: dict, snap: dict) -> dict:
+TAKEN_CHARS = 300  # how much of each other answer the writer is shown
+MAX_TAKEN = 8
+
+
+def build_input(project: dict, d: dict, snap: dict, taken: list[dict] | None = None) -> dict:
     """The input of one cover-letter run: the question, who and what it is for, the job description, and the passages of the user's
     verified material that overlap most with the question. Everything is copied (text, hashes): the run no longer depends on the library."""
     spec, brief = d["spec"], project["brief"]
     by_role = lambda role: [r for r in snap["resources"] if r["role"] == role]
     jd = "\n\n".join([r["text"] for r in by_role("brief")] + [f"[참고: {r['name']}]\n{r['text']}" for r in by_role("reference")])
-    sel = select_evidence(by_role("evidence"), "\n".join([d["title"], spec.get("guidance", ""), jd[:2000]]), EVIDENCE_CHARS)
+    others = [t for t in (taken or []) if t["id"] != d["id"] and t["text"].strip()][:MAX_TAKEN]
+    # spreading by allocation: what the other answers already used is left out of THIS question's material (unless too little would remain)
+    sel = select_evidence(by_role("evidence"), "\n".join([d["title"], spec.get("guidance", ""), jd[:2000]]), EVIDENCE_CHARS,
+                          exclude=used_passages(by_role("evidence"), [t["text"] for t in others]) if others else None)
     inp = {"title": project["title"], "job": brief.get("role", ""), "company": brief.get("company", ""), "question": d["title"],
            "draft": d["final_content"] or "",  # an approved answer is the starting point when the question is worked on again
            "count_mode": spec.get("count_mode", "with_spaces"), "guidance": spec.get("guidance", ""), "qtype": spec.get("qtype", ""),
            "jd": jd, "evidence": sel["passages"],
-           "evidence_trace": {"chars": sel["chars"], "total_chars": sel["total_chars"], "all_used": sel["all_used"],
+           "evidence_trace": {"chars": sel["chars"], "total_chars": sel["total_chars"], "all_used": sel["all_used"], "withheld": sel.get("withheld", []),
                               "resources": [{"id": r["id"], "name": r["name"], "role": r["role"], "sha256": r["sha256"]} for r in snap["resources"]]}}
     if spec.get("max_chars"):
         inp["max_chars"] = spec["max_chars"]
+    if others:  # what the other answers already told: shown to the writer so the material is spread, and NOT part of what the fact guard allows
+        inp["avoid"] = [{"title": t["title"][:60], "text": " ".join(t["text"].split())[:TAKEN_CHARS]} for t in others]
     return inp
 
 

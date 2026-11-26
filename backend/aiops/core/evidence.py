@@ -51,15 +51,38 @@ def _bigrams(text: str) -> set[str]:
     return grams
 
 
-def select_evidence(resources: list[dict], query: str, max_chars: int = 6000) -> dict:
+USED_COVERAGE = 0.6  # a passage counts as used when this share of its word pairs occurs in the other answers
+KEEP_AT_LEAST = 0.4  # ...but only if this share of the material (and two passages) is left for the question
+
+
+def used_passages(resources: list[dict], others: list[str]) -> set[tuple[str, int]]:
+    """(resource id, passage index) of the passages the other answers already used: most of their word pairs occur in those answers.
+    A passage with no word pairs (a number only) is never called used. Deterministic and free, like the selection itself."""
+    seen: set[str] = set()
+    for t in others:
+        seen |= _bigrams(t)
+    out = set()
+    for r in resources:
+        for i, t in enumerate(passages_of(r["text"])):
+            g = _bigrams(t)
+            if g and len(g & seen) / len(g) >= USED_COVERAGE:
+                out.add((r["id"], i))
+    return out
+
+
+def select_evidence(resources: list[dict], query: str, max_chars: int = 6000, exclude: set[tuple[str, int]] | None = None) -> dict:
     """resources: [{"id", "name", "text"}] -> {"passages": [{"resource_id", "name", "index", "text", "score"}], "chars", "total_chars", "all_used"}.
     Everything is used when it fits. Otherwise the best-matching passages are kept, up to `max_chars`, and put back in their
     original order (resource order, then position) so the text still reads as the user wrote it."""
-    all_passages = [{"resource_id": r["id"], "name": r["name"], "index": i, "text": t}
-                    for r in resources for i, t in enumerate(passages_of(r["text"]))]
+    every = [{"resource_id": r["id"], "name": r["name"], "index": i, "text": t} for r in resources for i, t in enumerate(passages_of(r["text"]))]
+    every_chars = sum(len(p["text"]) for p in every)
+    kept = [p for p in every if (p["resource_id"], p["index"]) not in (exclude or set())]
+    withheld = [] if (not exclude or len(kept) < 2 or sum(len(p["text"]) for p in kept) < KEEP_AT_LEAST * every_chars) else [p for p in every if p not in kept]
+    all_passages = [p for p in every if p not in withheld]  # too little would be left: the question gets everything, as before
     total = sum(len(p["text"]) for p in all_passages)
     if total <= max_chars:
-        return {"passages": [{**p, "score": None} for p in all_passages], "chars": total, "total_chars": total, "all_used": True}
+        return {"passages": [{**p, "score": None} for p in all_passages], "chars": total, "total_chars": every_chars, "all_used": not withheld,
+                "withheld": [{"name": p["name"], "index": p["index"]} for p in withheld]}
 
     q = _bigrams(query)
     grams = [_bigrams(p["text"]) for p in all_passages]
@@ -77,7 +100,8 @@ def select_evidence(resources: list[dict], query: str, max_chars: int = 6000) ->
         chosen.append(rank)
         used += size
     chosen.sort()
-    return {"passages": [{**all_passages[k], "score": round(scored[k][0], 3)} for k in chosen], "chars": used, "total_chars": total, "all_used": False}
+    return {"passages": [{**all_passages[k], "score": round(scored[k][0], 3)} for k in chosen], "chars": used, "total_chars": every_chars, "all_used": False,
+            "withheld": [{"name": p["name"], "index": p["index"]} for p in withheld]}
 
 
 def format_evidence(passages: list[dict]) -> str:

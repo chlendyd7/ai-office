@@ -27,7 +27,7 @@ class Office:
     agents: list[dict] = field(default_factory=list)  # who works here: {"key", "label", "stage", "prompt_role"}; their models are in the settings
     run_settings_fields: list[dict] = field(default_factory=list)  # a project's settings (models per agent, loop limits, budget...)
     run_overrides: Callable[[dict], dict] | None = None  # cleaned settings -> overrides for the workflow's RunConfig
-    build_input: Callable[[dict, dict, dict], dict] | None = None  # (project, deliverable, snapshot) -> the workflow input of one run
+    build_input: Callable[..., dict] | None = None  # (project, deliverable, snapshot, taken) -> the workflow input of one run; `taken`: the project's OTHER answers [{id, title, text}]
     research_subject: Callable[[dict], dict] | None = None  # project -> {"company", "role"} to research; None = this office does not research
     research_role: str = ""  # the role a finished research gets when it joins the project
     settings_check: Callable[[dict], dict] | None = None  # cleaned settings -> settings with the structured parts (added agents, step switches) validated
@@ -87,12 +87,12 @@ class Office:
     def overrides_for(self, settings: dict) -> dict:
         return self.run_overrides(self.clean_settings(settings)) if self.run_overrides else {}
 
-    def input_for(self, project: dict, deliverable: dict, snapshot: dict) -> dict:
+    def input_for(self, project: dict, deliverable: dict, snapshot: dict, taken: list[dict] | None = None) -> dict:
         """What one run of a deliverable is given (cover letter: the question, the company, the job description and the passages
         of the user's verified material that matter for it)."""
         if not self.build_input:
             raise ValueError(f"office {self.key!r} cannot run deliverables yet")
-        return self.build_input(project, deliverable, snapshot)
+        return self.build_input(project, deliverable, snapshot, taken or [])
 
     def check_role(self, role: str) -> None:
         if role not in self.resource_roles:
