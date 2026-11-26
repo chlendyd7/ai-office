@@ -545,12 +545,19 @@ async function loadProjects(){
       <small>${esc(who)}$${p.cost_usd.toFixed(4)}</small></div>`}).join(''):'<div class="empty">프로젝트 없음 — ＋ 새 프로젝트</div>';
   if(detailMode==='project')renderProject();
 }
+const PLS={done:'완료',stopped:'중지됨',failed:'실패',running:'진행 중'};
+function pipelineBlock(p){  // run it all: where it is, and the start / stop buttons (the start asks first when it costs money)
+  const pl=p.status.pipeline,run=pl&&pl.state==='running';
+  return `<div class="note" style="margin-top:0"><b>전체 시작</b> ${pl?`— ${PLS[pl.state]||esc(pl.state)}${run&&pl.label?' · '+esc(pl.label)+(pl.note?' · '+esc(pl.note):''):''}${pl.message?'<div>'+esc(pl.message)+'</div>':''}`:'— 아직 안 함'}
+    <div class="btns" style="margin-top:8px">${run?`<button class="warn" data-plstop="${esc(p.id)}">중지</button>`:`<button class="go" data-plstart="${esc(p.id)}">전체 시작</button>`}</div><div id="plerr" class="errtxt"></div></div>`;
+}
 function renderProject(){
   const p=pjs.find(x=>x.id===curPj);
   if(!p){$('detail').innerHTML='<div class="empty">프로젝트가 없습니다</div>';return}
   const s=p.status;
   $('detail').innerHTML=`<div class="pjd"><div class="dh"><b>${esc(p.title)}</b><span class="chip" style="--c:${PJC[s.key]}">${esc(s.label)}</span><button class="opsb" data-pjopen="${esc(p.id)}">프로젝트 열기</button></div>
     <div class="usage"><span><b>$${p.cost_usd.toFixed(4)}</b> 사용 <small>(추정, 조사·매칭·작성 합계)</small></span></div>
+    ${pipelineBlock(p)}
     <h2>단계</h2>${s.stages.map(x=>`<div class="srow"><span class="st" style="--c:${STC[x.state]}">${esc(x.label)}${STMARK[x.state]}</span><small>${esc(x.note||{done:'완료',run:'진행 중',todo:'아직'}[x.state]||'')}</small></div>`).join('')}
     ${s.needs_you.length?`<div class="note"><b>내 차례</b> — ${s.needs_you.map(n=>esc(n.text)+(n.hard?'':' (선택)')).join(' · ')}</div>`:''}
     ${s.key==='blocked'&&s.blocking.length?`<div class="note">시작하려면: ${esc(s.blocking[0])}</div>`:''}
@@ -588,6 +595,12 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modal').hidden)closeOps(
 addEventListener('message',e=>{if(e.origin===location.origin&&e.data&&e.data.aiops==='close')closeOps()});  // Esc pressed inside the Ops frame
 
 $('detail').onclick=async e=>{
+  if(e.target.dataset.plstop){try{await api('/api/projects/'+e.target.dataset.plstop+'/pipeline/stop',{});loadProjects().catch(()=>{})}catch(err){$('plerr').textContent=err.message}return}
+  if(e.target.dataset.plstart){const id=e.target.dataset.plstart;
+    try{const plan=await api('/api/projects/'+id+'/pipeline'),real=plan.mode==='hchat';
+      if(real&&!confirm('실제 게이트웨이로 진행합니다 (과금). 최악 합계 약 $'+plan.total_est_usd+' · 프로젝트 예산 $'+plan.budget_usd+'. 예산을 넘을 수 있으면 그 단계 전에 멈춥니다. 시작할까요?'))return;
+      await api('/api/projects/'+id+'/pipeline/start',{confirm_real:real});loadProjects().catch(()=>{})}
+    catch(err){$('plerr').textContent=err.message}return}
   if(e.target.dataset.pjopen)return openFrame('/projects#'+encodeURIComponent(e.target.dataset.pjopen),'프로젝트');
   if(e.target.dataset.pjrun)return select(e.target.dataset.pjrun,true);  // to the decision screen of that run
   if(e.target.dataset.ops)return openOps(cur);

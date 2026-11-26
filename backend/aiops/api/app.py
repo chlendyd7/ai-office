@@ -21,12 +21,12 @@ from ..core.convert import DEFAULT_MAX_COST_USD, DEFAULT_MODEL, convert, estimat
 from ..core.extract import ExtractError, analyze, bad_pages, check_length, ok_text, skip_warnings
 from ..core.jobqueue import JobQueue, Worker
 from ..core.library import Library, parse_import
-from ..core import intake as intake_mod, matching as matching_mod
+from ..core import consistency as consistency_mod, intake as intake_mod, matching as matching_mod, pipeline as pipeline_mod
 from ..core.pricing import load_prices, read_pricing_file
 from ..core.projects import Projects
 from ..core.research import estimate_max_usd as estimate_research_usd, research
 from ..core.store import RunStore
-from ..core.summary import summarize
+from ..core.summary import derive_status, summarize
 from ..llm.hchat import HChatClient
 from ..offices import OFFICES
 from ..office.view import activity, office_view
@@ -35,7 +35,7 @@ from ..workflows import REGISTRY
 BACKEND = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).parent / "static"
 PRICING_FILE = BACKEND / "pricing.json"
-INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
+INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
 
 
 class StartReq(BaseModel):
@@ -139,6 +139,11 @@ class FromIntakeReq(BaseModel):
     items: list[IntakeItem] = []
     attach_library: bool = False  # connect all my verified library resources (their default role)
     intake_run_id: str = ""
+
+
+class PipelineReq(BaseModel):
+    steps: list[str] | None = None  # None = the office's default steps
+    confirm_real: bool = False  # a real run costs money: it must be asked for on purpose
 
 
 class AnswersReq(BaseModel):
@@ -653,17 +658,26 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         except KeyError:
             raise HTTPException(404, f"deliverable not found: {deliverable_id}")
 
-    def project_view(project_id: str) -> dict:
+    pipelines: dict[str, dict] = {}  # project id -> {"stop": Event}: the pipelines running in THIS process
+    pipelines_lock = threading.Lock()
+
+    def project_facts(project_id: str) -> dict:
+        """Everything the app knows about a project, computed from the record (never stored). `_answers`: the text of each answer that exists now."""
         p = project_or_404(project_id)
         ds, rs = projects.list_deliverables(project_id), projects.list_project_resources(project_id)
         office = office_or_400(p["office"])
         runs: dict[str, list[dict]] = {}
-        table, cost = None, 0.0
+        table, cost, plrun, creport, texts = None, 0.0, None, None, {}
         for rid in store.runs_with("project_id", project_id):  # newest first
             ev = store.read(rid)
             table = table or matching_mod.matching_of(ev)  # the newest successful match is the project's current table
+            plrun = plrun or pipeline_mod.pipeline_of(ev)
+            creport = creport or consistency_mod.consistency_of(ev)
             sm = summarize(ev)
             cost += sm["totals"]["cost_usd"]
+            did = ev[0].get("deliverable_id", "")
+            if did and did not in texts and sm["result"] and sm["status"] in ("awaiting_approval", "approved"):
+                texts[did] = sm["result"]["content"]  # the newest answer a run produced
             last = sm["scores"][-1] if sm["scores"] else None
             runs.setdefault(ev[0].get("deliverable_id", ""), []).append({
                 "run_id": rid, "status": sm["status"], "stop_reason": sm["stop_reason"], "rounds": sm["rounds"], "cost_usd": sm["totals"]["cost_usd"],
@@ -680,8 +694,17 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 ready = {**ready, "warnings": [*ready["warnings"], f"매칭표에서 근거 없는 요구사항 {open_gaps}개에 아직 답하지 않았습니다 (답하지 않으면 그 내용은 글에 쓰이지 않습니다)"]}
         notes = [r for r in projects.library.list_resources(project_id) if r["source_type"] == "research"]
         research = "none" if not notes else "verified" if any(r["review_status"] == "verified" for r in notes) else "unverified"
-        view = {"project": p, "deliverables": ds, "resources": rs, "runs": runs, "settings": office.clean_settings(p["settings"]), "readiness": ready,
-                "matching": matching, "research": research, "cost_usd": round(cost, 6)}
+        answers = [{"id": d["id"], "title": d["title"], "text": d["final_content"] or texts.get(d["id"], "")} for d in ds]
+        answers = [a for a in answers if a["text"].strip()]
+        consistency = {**creport, "stale": consistency_mod.is_stale(creport["inputs"], consistency_mod.inputs_of(answers))} if creport else None
+        pipeline = {**plrun, "active": project_id in pipelines} if plrun else None
+        return {"project": p, "deliverables": ds, "resources": rs, "runs": runs, "settings": office.clean_settings(p["settings"]), "readiness": ready,
+                "matching": matching, "research": research, "cost_usd": round(cost, 6), "consistency": consistency, "pipeline": pipeline, "_answers": answers}
+
+    def project_view(project_id: str) -> dict:
+        view = project_facts(project_id)
+        view.pop("_answers")
+        office = office_or_400(view["project"]["office"])
         return {**view, "status": office.status(view)}  # computed from the record, never stored
 
     def match_material(p: dict, office) -> tuple[list[dict], list[dict]]:
@@ -821,9 +844,8 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         projects.clear_final(deliverable_id)
         return project_view(d["project_id"])
 
-    @app.post("/api/projects/{project_id}/deliverables/{deliverable_id}/draft")
-    def deliverable_draft(project_id: str, deliverable_id: str, req: DraftReq):
-        """Start writing one deliverable (a cover-letter answer) from the project's verified material, with the project's settings.
+    def create_draft(project_id: str, deliverable_id: str, confirm_real: bool) -> tuple[str, dict]:
+        """Validate and record the run of one deliverable (not started): -> (run_id, settings). Used by the endpoint and by the pipeline.
         Nothing starts if the office says the project is not ready; a run on the real gateway must be confirmed (`confirm_real`)."""
         p = project_or_404(project_id)
         office = office_or_400(p["office"])
@@ -834,7 +856,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         if ready["blocking"]:
             raise HTTPException(400, "시작할 수 없습니다: " + "; ".join(ready["blocking"]))
         settings = clean(office.clean_settings, p["settings"])
-        if settings["mode"] == "hchat" and not req.confirm_real:
+        if settings["mode"] == "hchat" and not confirm_real:
             raise HTTPException(400, f"실제 LLM 호출은 비용이 듭니다 (문항 하나 예산 ${settings['budget_usd']}). confirm_real=true 로 확인해 주세요")
         workflow = clean(office.kind, d["kind"])["workflow"]
         inp = clean(office.input_for, p, d, clean(projects.snapshot_inputs, project_id))
@@ -844,6 +866,12 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             run_id = eng.create(workflow, inp, with_prompts(workflow, overrides, refs), link={"project_id": project_id, "deliverable_id": deliverable_id})
         except (ValidationError, ValueError) as e:
             raise HTTPException(400, str(e))
+        return run_id, settings
+
+    @app.post("/api/projects/{project_id}/deliverables/{deliverable_id}/draft")
+    def deliverable_draft(project_id: str, deliverable_id: str, req: DraftReq):
+        """Start writing one deliverable (a cover-letter answer) from the project's verified material, with the project's settings."""
+        run_id, settings = create_draft(project_id, deliverable_id, req.confirm_real)
         threading.Thread(target=eng.run_pass, args=(run_id,), daemon=True).start()
         return {"run_id": run_id, "mode": settings["mode"], "budget_usd": settings["budget_usd"]}
 
@@ -896,6 +924,202 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             raise HTTPException(400, f"office {office.key!r} does not match")
         clean(matching_mod.save_answers, projects, project_id, req.answers, **{"role": office.match_answers["role"], "name": office.match_answers["name"]})
         return project_view(project_id)
+
+    # ---- run it all: the steps of the office's pipeline, one after another, within the project's budget ----
+    def spent_of(pid: str) -> float:
+        return sum(summarize(store.read(r))["totals"]["cost_usd"] for r in store.runs_with("project_id", pid))
+
+    def ep(fn, *args):
+        """Call an endpoint function from a step: its refusal becomes an ordinary error with its reason."""
+        try:
+            return fn(*args)
+        except HTTPException as e:
+            raise RuntimeError(e.detail)
+
+    def todo_questions(f: dict) -> list[dict]:
+        """The questions that still need a draft: no approved final, and no answer already running or waiting for a decision."""
+        out = []
+        for d in f["deliverables"]:
+            r = (f["runs"].get(d["id"]) or [None])[0]
+            if not d["final_content"] and not (r and r["status"] in ("running", "awaiting_approval")):
+                out.append(d)
+        return out
+
+    def build_steps(pid: str) -> dict[str, dict]:
+        """key -> {"plan": what the step would do NOW (from the record), "fn": do it}. Every step skips what is already done, so starting again resumes."""
+        p = project_or_404(pid)
+        office = office_or_400(p["office"])
+        st = clean(office.clean_settings, p["settings"])
+        free = st["mode"] != "hchat"
+        usd = lambda x: 0.0 if free else x
+
+        def research_plan():
+            if project_facts(pid)["research"] != "none":
+                return {"will": "skip", "reason": "조사 글이 이미 있음", "est_usd": 0.0}
+            return {"will": "run", "reason": "", "est_usd": usd(estimate_research_usd(st["model_researcher"], st["research_searches"], eng.prices))}
+
+        def research_fn(ctx):
+            pl = research_plan()
+            if pl["will"] == "skip":
+                return {"outcome": "skipped", "note": pl["reason"]}
+            ctx.guard(pl["est_usd"], "회사 조사")
+            out = ep(project_research, pid, ResearchReq(confirm_real=True))
+            return {"outcome": "done", "note": f"출처 {out['sources']}개 — 검수 대기"}
+
+        def matching_plan():
+            f = project_facts(pid)
+            jd_rs, ev_rs = match_material(p, office)
+            if not jd_rs or not ev_rs:
+                return {"will": "skip", "reason": "직무 설명 또는 근거 자료가 없음", "est_usd": 0.0}
+            if f["matching"] and not f["matching"]["stale"]:
+                return {"will": "skip", "reason": "매칭표가 이미 있음", "est_usd": 0.0}
+            return {"will": "run", "reason": "", "est_usd": usd(matching_mod.estimate_max_usd(st["model_matcher"], matching_mod.prepare(matching_mod.jd_text(jd_rs), ev_rs)["prompt"], eng.prices))}
+
+        def matching_fn(ctx):
+            pl = matching_plan()
+            if pl["will"] == "skip":
+                return {"outcome": "skipped", "note": pl["reason"]}
+            ctx.guard(pl["est_usd"], "매칭표")
+            out = ep(project_matching, pid, ResearchReq(confirm_real=True))
+            return {"outcome": "done", "note": f"요구사항 {out['requirements']}개, 근거 없음 {out['gaps']}개"}
+
+        def drafting_plan():
+            n = len(todo_questions(project_facts(pid)))
+            if not n:
+                return {"will": "skip", "reason": "모든 문항이 작성 중이거나 승인됨", "est_usd": 0.0}
+            return {"will": "run", "reason": f"{n}문항", "est_usd": usd(n * st["budget_usd"])}
+
+        def drafting_fn(ctx):
+            todo = todo_questions(project_facts(pid))
+            if not todo:
+                return {"outcome": "skipped", "note": "모든 문항이 작성 중이거나 승인됨"}
+            ok = bad = 0
+            for i, d in enumerate(todo, 1):
+                ctx.checkpoint()
+                ctx.guard(usd(st["budget_usd"]), f"문항 {i}/{len(todo)}")
+                ctx.note(f"{i}/{len(todo)} 작성 중: {d['title'][:24]}")
+                run_id, _ = ep(create_draft, pid, d["id"], True)
+                eng.run_pass(run_id)  # until it waits for a decision (or ends)
+                if derive_status(store.read(run_id)) in ("awaiting_approval", "approved"):
+                    ok += 1
+                else:
+                    bad += 1
+            return {"outcome": "done", "note": f"{ok}개 작성(승인 대기)" + (f", 실패 {bad}개" if bad else "")}
+
+        def consistency_plan():
+            f = project_facts(pid)
+            if len(f["_answers"]) < 2:
+                return {"will": "skip", "reason": "답변이 2개 미만 (작성 뒤에 점검)", "est_usd": 0.0}
+            if f["consistency"] and not f["consistency"]["stale"]:
+                return {"will": "skip", "reason": "점검 결과가 최신", "est_usd": 0.0}
+            return {"will": "run", "reason": "", "est_usd": usd(consistency_mod.estimate_max_usd(st["model_checker"], f["_answers"], eng.prices))}
+
+        def consistency_fn(ctx):
+            pl = consistency_plan()
+            if pl["will"] == "skip":
+                return {"outcome": "skipped", "note": pl["reason"]}
+            ctx.guard(pl["est_usd"], "문항 간 점검")
+            out = clean(consistency_mod.check, store=store, llm_factory=eng.llm_factory, prices=eng.prices, answers=project_facts(pid)["_answers"],
+                        model=st["model_checker"], mode=st["mode"], link={"project_id": pid})
+            return {"outcome": "done", "note": f"겹치거나 어긋나는 곳 {len(out['issues'])}개"}
+
+        return {"research": {"plan": research_plan, "fn": research_fn}, "matching": {"plan": matching_plan, "fn": matching_fn},
+                "drafting": {"plan": drafting_plan, "fn": drafting_fn}, "consistency": {"plan": consistency_plan, "fn": consistency_fn}}
+
+    def pipeline_plan_for(pid: str, keys: list[str] | None) -> tuple[list[dict], dict]:
+        p = project_or_404(pid)
+        office = office_or_400(p["office"])
+        declared = {d["key"]: d for d in office.pipeline_steps}
+        if not declared:
+            raise HTTPException(400, f"office {office.key!r} has no pipeline")
+        unknown = [k for k in keys or [] if k not in declared]
+        if unknown:
+            raise HTTPException(400, f"unknown steps: {', '.join(unknown)} (steps: {', '.join(declared)})")
+        chosen = [k for k, d in declared.items() if d["default"]] if keys is None else keys
+        impls = build_steps(pid)
+        out = [{"key": k, "label": d["label"], "enabled": k in chosen, **(impls[k]["plan"]() if k in chosen else {"will": "off", "reason": "선택 안 함", "est_usd": 0.0})}
+               for k, d in declared.items()]
+        return out, impls
+
+    @app.get("/api/projects/{project_id}/pipeline")
+    def pipeline_plan(project_id: str, steps: str | None = None):
+        """What 'run it all' would do now: for each step run / skip (and why) / off, the worst-case cost, and the project's budget and spending."""
+        p = project_or_404(project_id)
+        st = clean(office_or_400(p["office"]).clean_settings, p["settings"])
+        plan, _ = pipeline_plan_for(project_id, steps.split(",") if steps else None)
+        return {"steps": plan, "total_est_usd": round(sum(s["est_usd"] for s in plan if s["will"] == "run"), 4), "budget_usd": st["project_budget_usd"],
+                "spent_usd": round(spent_of(project_id), 6), "mode": st["mode"], "active": project_id in pipelines}
+
+    @app.post("/api/projects/{project_id}/pipeline/start")
+    def pipeline_start(project_id: str, req: PipelineReq):
+        """Start the steps one after another in the background. Stops by itself at the project's budget, a failure, or `pipeline/stop`.
+        Answers waiting for approval do not hold it up. A real run needs `confirm_real`."""
+        p = project_or_404(project_id)
+        office = office_or_400(p["office"])
+        ready = office.check_project(p["brief"], projects.list_deliverables(project_id), projects.list_project_resources(project_id))
+        if ready["blocking"]:
+            raise HTTPException(400, "시작할 수 없습니다: " + "; ".join(ready["blocking"]))
+        st = clean(office.clean_settings, p["settings"])
+        plan, impls = pipeline_plan_for(project_id, req.steps)
+        todo = [s for s in plan if s["enabled"] and s["will"] == "run"]
+        if not todo:
+            raise HTTPException(400, "할 일이 없습니다 (선택한 단계가 이미 끝났거나 꺼져 있습니다)")
+        total = round(sum(s["est_usd"] for s in todo), 4)
+        if st["mode"] == "hchat" and not req.confirm_real:
+            raise HTTPException(400, f"실제 LLM 호출은 비용이 듭니다 (최악 약 ${total}, 프로젝트 예산 ${st['project_budget_usd']}). confirm_real=true 로 확인해 주세요")
+        stop = threading.Event()
+        with pipelines_lock:
+            if project_id in pipelines:
+                raise HTTPException(409, "이 프로젝트의 파이프라인이 이미 실행 중입니다")
+            pipelines[project_id] = {"stop": stop}
+        steps = [{"key": s["key"], "label": s["label"], "fn": impls[s["key"]]["fn"]} for s in plan if s["enabled"]]
+        run_id = store.new_run_id()
+
+        def job():
+            try:
+                pipeline_mod.run_pipeline(store=store, project_id=project_id, steps=steps, stop=stop, budget_usd=st["project_budget_usd"],
+                                          spent=lambda: spent_of(project_id), run_id=run_id)
+            finally:
+                with pipelines_lock:
+                    pipelines.pop(project_id, None)
+
+        threading.Thread(target=job, daemon=True).start()
+        return {"run_id": run_id, "steps": [s["key"] for s in todo], "est_usd": total, "budget_usd": st["project_budget_usd"]}
+
+    @app.post("/api/projects/{project_id}/pipeline/stop")
+    def pipeline_stop(project_id: str):
+        project_or_404(project_id)
+        with pipelines_lock:
+            cur = pipelines.get(project_id)
+        if not cur:
+            raise HTTPException(409, "실행 중인 파이프라인이 없습니다")
+        cur["stop"].set()
+        return {"stopping": True}
+
+    @app.get("/api/projects/{project_id}/report")
+    def project_report(project_id: str):
+        """The project's answers in one place, to read and copy: each question with its text (the approved final, or the newest draft marked as
+        not yet approved), what the code measured, and the cross-check's notes. Nothing here is new: it is all from the record."""
+        f = project_facts(project_id)
+        office = office_or_400(f["project"]["office"])
+        by_id = {a["id"]: a["text"] for a in f["_answers"]}
+        rows = []
+        for i, d in enumerate(f["deliverables"], 1):
+            text = by_id.get(d["id"], "")
+            source = "final" if d["final_content"] else "draft" if text else "none"
+            m = office.measure(d["kind"], d["spec"], text) if text else {}
+            rows.append({"n": i, "id": d["id"], "title": d["title"], "text": text, "source": source, "chars": m.get("chars"), "max_chars": m.get("max_chars"),
+                         "within_limit": m.get("within_limit"), "count_mode": m.get("count_mode")})
+        cons = f["consistency"]
+        md = [f"# {f['project']['title']}", ""]
+        for r in rows:
+            tag = {"final": "", "draft": " [승인 전 초안]", "none": " [아직 작성 안 됨]"}[r["source"]]
+            lim = f" ({r['chars']}자" + (f" / {r['max_chars']}자" if r["max_chars"] else "") + ")" if r["chars"] is not None else ""
+            md += [f"## {r['n']}. {r['title']}{tag}{lim}", "", r["text"] or "(아직 없음)", ""]
+        if cons and cons["issues"]:
+            md += ["## 문항 간 점검 메모", ""] + [f"- ({consistency_mod.KINDS[i['kind']]}) {i['note']}" for i in cons["issues"]] + [""]
+        return {"title": f["project"]["title"], "questions": rows, "approved": sum(1 for r in rows if r["source"] == "final"), "total": len(rows),
+                "consistency": cons, "cost_usd": f["cost_usd"], "markdown": "\n".join(md)}
 
     @app.post("/api/projects/{project_id}/resources")
     def project_attach(project_id: str, req: AttachReq):

@@ -129,9 +129,11 @@ def status_of(v: dict) -> dict:
     if matching[0] == "wait":
         needs.append({"text": matching[1], "hard": False})
     hard = any(x["hard"] for x in needs)
+    pl = v.get("pipeline")
+    pl_running = bool(pl and pl["state"] == "running")  # "run it all" is under way, also between steps and while a research or matching call is out
     if hard:
         key = "waiting"
-    elif running:
+    elif running or pl_running:
         key = "running"
     elif n and ok == n:
         key = "done"
@@ -139,7 +141,9 @@ def status_of(v: dict) -> dict:
         key = "blocked"
     else:
         key = "ready"
-    return {"key": key, "label": STATUS_LABELS[key], "stages": stages, "needs_you": needs, "deliverables": rows, "blocking": rd["blocking"][:1]}
+    pipeline = {"state": pl["state"], "label": pl["label"], "note": pl["note"], "message": pl["message"], "reason": pl["reason"],
+                "steps": [{"key": s["key"], "label": s["label"], "outcome": s["outcome"], "note": s["note"]} for s in pl["steps"]]} if pl else None
+    return {"key": key, "label": STATUS_LABELS[key], "stages": stages, "needs_you": needs, "deliverables": rows, "blocking": rd["blocking"][:1], "pipeline": pipeline}
 
 
 SETTINGS_FIELDS = [
@@ -157,12 +161,15 @@ SETTINGS_FIELDS = [
     {"name": "research_budget_usd", "label": "회사 조사 예산 USD", "type": "decimal", "default": 0.15, "min": 0.01, "max": 2},
     {"name": "model_matcher", "label": "매칭표 모델", "type": "text", "default": "claude-haiku-4-5"},
     {"name": "matching_budget_usd", "label": "매칭표 예산 USD", "type": "decimal", "default": 0.05, "min": 0.005, "max": 1},
+    {"name": "model_checker", "label": "문항 간 점검 모델", "type": "text", "default": "claude-haiku-4-5"},
+    {"name": "project_budget_usd", "label": "프로젝트 전체 예산 USD (전체 시작이 이 한도 안에서만 진행)", "type": "decimal", "default": 0.5, "min": 0.01, "max": 20},
     {"name": "prompt_writer", "label": "작성자 프롬프트 (라이브러리: 이름 또는 이름@버전, 비우면 내장)", "type": "text", "required": False},
     {"name": "prompt_reviewer", "label": "심사자 프롬프트 (라이브러리: 이름 또는 이름@버전, 비우면 내장)", "type": "text", "required": False},
 ]
 AGENTS = [
     {"key": "researcher", "label": "회사 조사", "stage": "company_research", "prompt_role": None},
     {"key": "matcher", "label": "매칭", "stage": "matching", "prompt_role": None},
+    {"key": "checker", "label": "문항 간 점검", "stage": "consistency", "prompt_role": None},
     {"key": "writer", "label": "작성자", "stage": "drafting", "prompt_role": "writer"},
     {"key": "reviewer", "label": "심사자", "stage": "drafting", "prompt_role": "reviewer"},
 ]
@@ -236,6 +243,8 @@ CAREER = Office(
     research_subject=lambda project: {"company": project["brief"].get("company", ""), "role": project["brief"].get("role", "")},
     research_role="reference",  # background about the company, not the applicant's own facts nor the job description
     status_of=status_of,
+    pipeline_steps=[{"key": "research", "label": "회사 조사", "default": False}, {"key": "matching", "label": "매칭표", "default": True},
+                    {"key": "drafting", "label": "문항 작성", "default": True}, {"key": "consistency", "label": "문항 간 점검", "default": True}],
     intake={"prompt": INTAKE_PROMPT, "brief_fields": ["company", "role"], "kind": "answer", "parse_item": parse_limit, "resource_name": "공고 (이미지에서 읽음)"},
     match_jd_role="brief",
     match_evidence_role="evidence",

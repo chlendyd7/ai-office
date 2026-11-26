@@ -35,6 +35,10 @@ class FakeLLM:
                           "1. 지원동기를 서술하시오 (800자 이내, 공백 포함)\n2. 협업 경험을 쓰시오 (공백 제외 500자)")
             text = json.dumps({"transcript": transcript, "company": "가짜회사", "role": "가짜직무", "items": [
                 {"title": "지원동기를 서술하시오", "limit_text": "800자 이내, 공백 포함"}, {"title": "협업 경험을 쓰시오", "limit_text": "공백 제외 500자"}]}, ensure_ascii=False)
+        elif purpose == "consistency":  # the first words of the first two answers are "the same story"
+            ans = meta.get("answers") or []
+            text = json.dumps({"issues": [{"kind": "overlap", "note": "두 답변이 같은 문장으로 시작합니다 (가짜 점검)", "quotes": [
+                {"q": i + 1, "text": " ".join(a["text"].split())[:15]} for i, a in enumerate(ans[:2])]}] if len(ans) >= 2 else []}, ensure_ascii=False)
         elif purpose == "match":  # the first three lines of the job description become requirements; only the first one finds support in the material
             lines = [" ".join(l.split()) for l in meta.get("jd", "").splitlines() if l.strip()][:3]
             first = " ".join(next(iter(meta.get("evidence") or [{"text": ""}]))["text"].split())[:30]

@@ -16,10 +16,10 @@ JD = "데이터 파이프라인을 설계하고 운영한 경험\nSQL로 대용�
 
 
 # ---- the rule, on hand-made views ----
-def view(*, deliverables=(), runs=None, roles=("evidence", "brief"), blocking=(), research="none", matching=None):
+def view(*, deliverables=(), runs=None, roles=("evidence", "brief"), blocking=(), research="none", matching=None, pipeline=None):
     ds = [{"id": f"d{i}", "title": t, "spec": {"max_chars": 500}, "final_content": final, "final_meta": {"chars": 120} if final else {}} for i, (t, final) in enumerate(deliverables)]
     return {"deliverables": ds, "runs": runs or {}, "readiness": {"blocking": list(blocking), "warnings": []}, "resources": [{"role": r} for r in roles],
-            "research": research, "matching": matching}
+            "research": research, "matching": matching, "pipeline": pipeline}
 
 
 def run(status, rid="r1", score=None):
@@ -74,6 +74,19 @@ def test_all_questions_approved_is_done_and_one_left_is_not():
     assert key(view(deliverables=[("Q1", "a"), ("Q2", "b")])) == "done"
     assert key(view(deliverables=[("Q1", "a"), ("Q2", None)])) == "ready"
     assert key(view(deliverables=[])) == "ready"  # nothing to finish is not 'done'
+
+
+def pipeline(state, label="매칭표", note="", steps=()):
+    return {"state": state, "label": label, "note": note, "message": "", "reason": "", "steps": list(steps)}
+
+
+def test_run_it_all_counts_as_working_even_while_no_question_is_being_written():
+    v = view(deliverables=[("Q1", None)], pipeline=pipeline("running", note="요구사항을 뽑는 중"))
+    s = status_of(v)
+    assert s["key"] == "running" and s["pipeline"]["state"] == "running" and s["pipeline"]["label"] == "매칭표"  # a matching call is out; nothing else shows it
+    assert key(view(deliverables=[("Q1", None)], pipeline=pipeline("done"))) == "ready" and key(view(deliverables=[("Q1", None)], pipeline=pipeline("stopped"))) == "ready"
+    assert key(view(deliverables=[("Q1", None)], runs={"d0": [run("awaiting_approval")]}, pipeline=pipeline("running"))) == "waiting"  # a person's turn still comes first
+    assert status_of(view())["pipeline"] is None
 
 
 def test_a_research_note_waiting_for_its_check_is_a_hard_turn_a_checked_one_is_not():

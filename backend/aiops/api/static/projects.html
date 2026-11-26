@@ -25,7 +25,7 @@ input,textarea,select{width:100%;background:var(--panel2);border:1px solid var(-
 textarea{resize:vertical;min-height:64px}
 button{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:6px 14px;cursor:pointer;font-weight:600}
 button.ghost{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
-button.bad{background:var(--bad)}button.ok{background:var(--ok)}
+button.bad{background:var(--bad)}button.ok{background:var(--ok)}button.warn{background:var(--warn);color:#14121a}button:disabled{opacity:.5;cursor:default}
 button.sm{padding:2px 9px;font-size:12px}
 .muted{color:var(--muted)}.err{color:var(--bad)}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -244,6 +244,9 @@ function render() {
     </div>
 
     ${o.agents.some(a => a.key === 'matcher') ? matchingHtml() : ''}
+    ${o.pipeline_steps && o.pipeline_steps.length ? '<div class="card" id="pipeline"><h3>전체 시작 — 조사 · 매칭 · 문항 작성 · 점검을 차례로</h3><div id="pl-body" class="muted">불러오는 중…</div></div>' : ''}
+
+    <div class="card" id="report"><h3>최종 보고 — 답변을 한곳에서 읽고 복사</h3><p style="margin:0"><button class="ghost" data-act="report">보고서 보기</button> <span class="muted" style="font-size:12px">승인된 최종본과 승인 전 초안을 구분해서 보여 줍니다</span></p><div id="rp-body"></div></div>
 
     <div class="card" id="dels"><h3>${esc(kinds.length === 1 ? kind[1].label : '산출물')} (${view.deliverables.length})</h3>
       ${view.deliverables.map((d, i) => renderDeliverable(d, i, o)).join('') || '<div class="muted">아직 없습니다</div>'}
@@ -251,6 +254,7 @@ function render() {
         <label>새 ${esc(kind[1].label)} 원문</label><textarea id="d-new" placeholder="예: 지원동기를 서술하시오 (800자 이내)"></textarea>
         <p style="margin:6px 0 0"><button data-act="d-add">추가</button></p></div></div>`;
   renderPending();
+  report = null; loadPipeline();
 }
 function matchingHtml() {  // what the job asks for against my material; the gaps ask me, and what I answer becomes evidence
   const m = view.matching, st = view.settings;
@@ -273,6 +277,45 @@ function matchingHtml() {  // what the job asks for against my material; the gap
     <div class="unv">표는 모델이 만들었고, <b>코드는 인용한 구절이 공고·내 자료 원문에 정말 있는지만</b> 확인했습니다. 그 구절이 요구사항을 실제로 뒷받침하는지는 직접 읽고 판단하세요. 근거 있음 ${m.requirements.length - m.requirements.filter(r => r.status === 'gap').length}개 · 근거 없음 ${m.requirements.filter(r => r.status === 'gap').length}개${open ? ` (답하지 않은 것 ${open}개)` : ''}.</div>
     ${rows}
     <p style="margin:8px 0 0"><button data-act="save-answers">답변 저장</button> <span class="muted" style="font-size:12px">저장하면 이 프로젝트의 근거 자료 “추가 정보 (직접 입력)”으로 붙어 다음 초안부터 쓰입니다.</span></p></div>`;
+}
+/* ---------- run it all, and the report ---------- */
+let plan = null, chosenSteps = null, report = null;
+const WILL = {run: ['실행', 'ok'], skip: ['건너뜀', ''], off: ['꺼짐', '']};
+const PL_STATE = {done: '완료', stopped: '중지됨', failed: '실패', running: '진행 중'};
+async function loadPipeline() {
+  const body = $('#pl-body'); if (!body || !view) return;
+  const pid = view.project.id;
+  try { plan = await call('GET', `/api/projects/${pid}/pipeline` + (chosenSteps ? '?steps=' + chosenSteps.join(',') : '')); }
+  catch (e) { body.textContent = e.message; return; }
+  const pl = view.pipeline;
+  const last = pl ? `<div class="unv" style="margin-top:8px"><b>마지막 실행: ${PL_STATE[pl.state] || pl.state}</b>${pl.state === 'running' && pl.label ? ' — ' + esc(pl.label) + (pl.note ? ' · ' + esc(pl.note) : '') : ''}
+      ${pl.message ? '<div>' + esc(pl.message) + '</div>' : ''}
+      <div class="muted">${pl.steps.map(x => esc(x.label) + ' ' + ({done: '✓', skipped: '건너뜀', failed: '✘', stopped: '멈춤', running: '…'}[x.outcome] || x.outcome) + (x.note ? ' (' + esc(x.note) + ')' : '')).join(' → ')}</div></div>` : '';
+  body.className = '';
+  body.innerHTML = `${plan.steps.map(x => `<label class="res" style="cursor:pointer"><input type="checkbox" data-step="${esc(x.key)}" ${x.enabled ? 'checked' : ''} ${plan.active ? 'disabled' : ''}>
+      <span class="nm"><b>${esc(x.label)}</b> <span class="tag ${(WILL[x.will] || [])[1] || ''}">${(WILL[x.will] || [x.will])[0]}</span> <span class="muted">${esc(x.reason)}</span></span>
+      <span class="muted">${x.will === 'run' && x.est_usd ? '최대 $' + x.est_usd : ''}</span></label>`).join('')}
+    <div class="muted" style="font-size:12px;margin-top:6px">${plan.mode === 'hchat' ? `실제 게이트웨이 · 최악 합계 약 $${plan.total_est_usd}` : '가짜 LLM (무료)'} · 프로젝트 예산 $${plan.budget_usd} · 지금까지 $${plan.spent_usd}.
+      이미 끝난 것은 건너뛰므로 다시 시작하면 이어서 합니다. 승인 대기 중인 답변이 있어도 다음 문항을 계속 씁니다. 예산을 넘을 수 있으면 그 단계 전에 멈춥니다.</div>
+    <p style="margin:8px 0 0">${plan.active ? '<button class="warn" data-act="pl-stop">중지</button> <span class="muted" style="font-size:12px">진행 중인 호출 하나는 끝까지 갑니다</span>' : `<button class="ok" data-act="pl-start" ${plan.steps.some(x => x.enabled && x.will === 'run') ? '' : 'disabled'}>전체 시작</button>`}</p>${last}`;
+}
+function reportHtml(r) {
+  const TAG = {final: ['승인됨', 'ok'], draft: ['승인 전 초안', 'warn'], none: ['작성 안 됨', '']};
+  return `<div class="muted" style="margin:8px 0">승인 ${r.approved}/${r.total} · 지금까지 $${r.cost_usd.toFixed(4)}</div>
+    ${r.questions.map(q => `<div class="dl"><div class="dl-head"><b>${q.n}. ${esc(q.title)}</b><span class="tag ${TAG[q.source][1]}">${TAG[q.source][0]}</span>
+      ${q.chars != null ? `<span class="tag ${q.within_limit === false ? 'warn' : ''}">${q.chars}자${q.max_chars ? ' / ' + q.max_chars : ''}${q.count_mode === 'without_spaces' ? ' · 공백 제외' : ''}${q.within_limit === false ? ' ⚠ 초과' : ''}</span>` : ''}
+      <span class="sp"></span>${q.text ? `<button class="ghost sm" data-act="rp-copy" data-n="${q.n}">복사</button>` : ''}</div>
+      <div class="ftext">${q.text ? esc(q.text) : '<span class="muted">(아직 없음)</span>'}</div></div>`).join('')}
+    ${r.consistency ? `<div class="unv"><b>문항 간 점검</b>${r.consistency.stale ? ' — ⚠ 답변이 바뀌어 오래된 결과입니다' : ''}
+      ${r.consistency.issues.length ? r.consistency.issues.map(i => `<div style="margin-top:6px">• <b>${i.kind === 'overlap' ? '같은 경험 중복' : '서로 어긋남'}</b>: ${esc(i.note)}
+        ${i.quotes.map(q => `<div class="muted" style="margin-left:12px">문항 ${q.n}: “${esc(q.text)}”</div>`).join('')}</div>`).join('') : '<div class="muted">겹치거나 어긋나는 곳을 찾지 못했습니다</div>'}
+      <div class="muted" style="margin-top:6px">모델이 찾았고 코드는 인용한 구절이 각 답변에 실제로 있는지만 확인했습니다. 정말 같은 이야기인지·어긋나는지는 직접 읽고 판단하세요.</div></div>` : ''}
+    <p style="margin:8px 0 0"><button class="sm" data-act="rp-copy-all">전체 복사 (마크다운)</button> <span id="rp-msg" class="muted" style="font-size:12px"></span></p>
+    <textarea id="rp-md" style="display:none;min-height:160px;margin-top:6px" readonly></textarea>`;
+}
+async function copyText(text, msg) {  // the clipboard may be refused (a popup, an insecure address): then show the text selected, to copy by hand
+  try { await navigator.clipboard.writeText(text); $('#rp-msg').textContent = msg + ' 복사했습니다'; }
+  catch (e) { const t = $('#rp-md'); t.style.display = 'block'; t.value = text; t.select(); $('#rp-msg').textContent = '자동 복사가 막혀 아래에 선택해 두었습니다. Ctrl+C로 복사하세요'; }
 }
 function libSelectHtml(o, labels, attachedIds) {
   return `<h3 style="margin-top:14px">내 라이브러리에서 고르기 <span class="muted" style="text-transform:none">(검수 완료된 자료만)</span>
@@ -311,9 +354,16 @@ function runsHtml(d) {  // the approved final, then the runs (newest first): wha
   return fin + rows + wait;
 }
 function refreshRuns() { document.querySelectorAll('.runs[data-did]').forEach(el => { const d = view.deliverables.find(x => x.id === el.dataset.did); if (d) el.innerHTML = runsHtml(d); }); }
+let wasRunning = false;
 setInterval(async () => {  // while something is being written or waits for a decision, keep the status current (without redrawing the forms)
-  if (!view || !Object.values(view.runs || {}).flat().some(r => r.status === 'running' || r.status === 'awaiting_approval')) return;
-  try { view = await call('GET', '/api/projects/' + view.project.id); refreshRuns(); } catch (e) { /* the next tick tries again */ }
+  const running = () => view && view.pipeline && view.pipeline.state === 'running';
+  if (!view || !(running() || wasRunning || Object.values(view.runs || {}).flat().some(r => r.status === 'running' || r.status === 'awaiting_approval'))) return;
+  try {
+    view = await call('GET', '/api/projects/' + view.project.id);
+    if (wasRunning && !running()) { wasRunning = false; await refreshAux(); render(); await loadList(); say('전체 시작이 끝났습니다'); return; }  // what it made (table, answers, report) shows up
+    wasRunning = running();
+    refreshRuns(); if (wasRunning) loadPipeline();
+  } catch (e) { /* the next tick tries again */ }
 }, 2500);
 function renderOwn(labels) {  // what belongs to this project alone: including text that still waits for a human check
   const mine = ownRes;
@@ -368,6 +418,16 @@ $('#detail').addEventListener('click', async e => {
       await call('DELETE', '/api/projects/' + pid); view = null; await loadList(); return render();
     }
     if (act === 'open-library') return openLibrary();
+    if (act === 'pl-start') {
+      const real = plan.mode === 'hchat';
+      if (real && !confirm(`실제 게이트웨이로 진행합니다 (과금). 최악 합계 약 $${plan.total_est_usd} · 프로젝트 예산 $${plan.budget_usd}. 예산을 넘을 수 있으면 그 단계 전에 멈춥니다. 시작할까요?`)) return;
+      await call('POST', `/api/projects/${pid}/pipeline/start`, {steps: chosenSteps, confirm_real: real});
+      view = await call('GET', '/api/projects/' + pid); wasRunning = true; say('전체 시작: 진행 중입니다 (이 화면을 닫아도 계속됩니다)'); return loadPipeline();
+    }
+    if (act === 'pl-stop') { await call('POST', `/api/projects/${pid}/pipeline/stop`); say('중지를 요청했습니다 (진행 중인 호출 하나가 끝나면 멈춥니다)'); return; }
+    if (act === 'report') { report = await call('GET', `/api/projects/${pid}/report`); $('#rp-body').innerHTML = reportHtml(report); return; }
+    if (act === 'rp-copy') { const q = report.questions.find(x => x.n === +b.dataset.n); return copyText(q.text, `${q.n}번 답변을`); }
+    if (act === 'rp-copy-all') return copyText(report.markdown, '전체를');
     if (act === 'research') {
       const st = view.settings;
       if (st.mode === 'hchat' && !confirm('웹 검색은 비용이 듭니다. 모델 ' + st.model_researcher + ' · 검색 ' + st.research_searches + '회까지 (검색 1회 ≈ 입력 약 1.9만 토큰) · 예산 최대 $' + st.research_budget_usd + ' . 시작할까요?')) return;
@@ -434,6 +494,7 @@ $('#detail').addEventListener('change', e => {
     apply(b.checked ? call('POST', `/api/projects/${pid}/resources`, {resource_id: id, role: $('#lib-role').value}) : call('DELETE', `/api/projects/${pid}/resources/${id}`));
     return;
   }
+  if (e.target.dataset.step !== undefined) { chosenSteps = [...document.querySelectorAll('#pl-body [data-step]')].filter(x => x.checked).map(x => x.dataset.step); loadPipeline(); return; }
   if (e.target.id === 'file') { uploadFiles([...e.target.files]); e.target.value = ''; }
 });
 ['dragenter', 'dragover'].forEach(ev => $('#detail').addEventListener(ev, e => { const d = e.target.closest('#drop'); if (d) { e.preventDefault(); d.classList.add('over'); } }));
