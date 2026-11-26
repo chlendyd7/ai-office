@@ -114,13 +114,19 @@ INPUT_FIELDS = [
     {"name": "draft", "label": "초안 (비우면 처음부터 작성)", "type": "textarea", "required": False},
     {"name": "max_chars", "label": "분량 제한(자)", "type": "number", "required": False},
 ]
+VAR_HELP = {"job": "지원 직무 이름", "question": "자기소개서 문항 원문", "limit": "분량 제한 안내 줄 (제한이 없으면 빈 문자열)", "draft": "현재 초안 (처음이면 비어 있음)",
+            "feedback": "심사자·사람의 피드백 (처음이면 '없음')", "company": "지원 회사 이름", "jd": "직무 설명 전문",
+            "evidence": "지원자가 검수한 근거 자료에서 문항과 관련된 부분 (이 안의 사실만 쓸 수 있음)", "guidance": "문항별 작성 지침 줄 (없으면 빈 문자열)",
+            "rubric": "채점 루브릭 (항목·가중치·설명 목록)"}
 PROMPT_ROLES = {
     "writer": {"label": "작성자 (writer)", "default": WRITER_TEMPLATE, "default_grounded": WRITER_TEMPLATE_EV,
                "vars": ["job", "question", "limit", "draft", "feedback", "company", "jd", "evidence", "guidance"],
-               "required": ["draft", "feedback"], "fixed": WRITER_FIXED, "fixed_grounded": WRITER_FIXED_EV},
+               "required": ["draft", "feedback"], "fixed": WRITER_FIXED, "fixed_grounded": WRITER_FIXED_EV,
+               "goal": "문항에 맞는 자기소개서 답변을 쓰거나, 피드백에 맞게 고쳐 쓴다", "var_help": VAR_HELP, "maker_required": ["evidence"]},
     "reviewer": {"label": "심사자 (reviewer)", "default": REVIEWER_TEMPLATE, "default_grounded": REVIEWER_TEMPLATE_EV,
                  "vars": ["job", "question", "rubric", "draft", "company", "jd", "evidence"],
-                 "required": ["draft", "rubric"], "fixed": REVIEWER_FIXED},
+                 "required": ["draft", "rubric"], "fixed": REVIEWER_FIXED,
+                 "goal": "루브릭 항목마다 답변을 0~10점으로 채점하고 개선 방향을 한 문장으로 쓴다", "var_help": VAR_HELP, "maker_required": ["evidence"]},
 }
 
 

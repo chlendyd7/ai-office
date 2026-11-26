@@ -21,7 +21,7 @@ from ..core.convert import DEFAULT_MAX_COST_USD, DEFAULT_MODEL, convert, estimat
 from ..core.extract import ExtractError, analyze, bad_pages, check_length, ok_text, skip_warnings
 from ..core.jobqueue import JobQueue, Worker
 from ..core.library import Library, parse_import
-from ..core import consistency as consistency_mod, intake as intake_mod, matching as matching_mod, pipeline as pipeline_mod
+from ..core import consistency as consistency_mod, intake as intake_mod, matching as matching_mod, pipeline as pipeline_mod, promptmaker as promptmaker_mod
 from ..core.pricing import load_prices, read_pricing_file
 from ..core.projects import Projects
 from ..core.research import estimate_max_usd as estimate_research_usd, research
@@ -35,7 +35,7 @@ from ..workflows import REGISTRY
 BACKEND = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).parent / "static"
 PRICING_FILE = BACKEND / "pricing.json"
-INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
+INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline", "promptmaker"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
 
 
 class StartReq(BaseModel):
@@ -152,6 +152,17 @@ class AnswersReq(BaseModel):
 
 class DraftReq(BaseModel):
     confirm_real: bool = False  # a run with the real gateway costs money: it must be asked for on purpose
+    prompt_refs: dict[str, str] = {}  # {role: "name" | "name@3"}: try these prompts for this one run instead of the project's (to compare with an earlier run)
+
+
+class PromptGenReq(BaseModel):
+    workflow: str = "cover_letter"
+    role: str  # a prompt role of the workflow (writer, reviewer), or "guidance" for an agent's extra-guidance box
+    instruction: str  # the rough text the person wrote
+    base: str | None = None  # start from an existing prompt: "builtin" | "name" | "name@3"
+    mode: str = "fake"  # free by default
+    model: str = promptmaker_mod.DEFAULT_MODEL
+    confirm_real: bool = False
 
 
 class DeliverableReq(BaseModel):
@@ -325,6 +336,10 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
     @app.get("/ops")
     def ops_page():
         return FileResponse(STATIC / "ops.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/prompts")
+    def prompts_page():
+        return FileResponse(STATIC / "prompts.html", headers={"Cache-Control": "no-store"})
 
     @app.get("/resources")
     def resources_page():
@@ -538,6 +553,36 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             return library.get_prompt(name, version)
         except KeyError:
             raise HTTPException(404, f"prompt not found: {name}" + (f"@{version}" if version else ""))
+
+    @app.post("/api/library/prompts/generate")
+    def prompts_generate(req: PromptGenReq):
+        """Write a PROPOSAL for a prompt from the person's rough text. Nothing is saved: they read it and save it as a new version (POST /api/library/prompts).
+        The model writes only the template body; the variables a template may use, the ones it must contain and the fixed rules stay in code."""
+        if req.role == "guidance":
+            spec, base = promptmaker_mod.GUIDANCE_SPEC, None
+        else:
+            wf = workflow_or_404(req.workflow)
+            role = getattr(wf, "prompt_roles", {}).get(req.role)
+            if not role:
+                raise HTTPException(400, f"unknown role {req.role!r} for {req.workflow}")
+            spec = {**role, "required": [*role["required"], *role.get("maker_required", [])], "fixed": role.get("fixed_grounded", role["fixed"])}
+            base = None
+            if req.base == "builtin":
+                base = role["default_grounded"]
+            elif req.base:
+                name, _, ver = req.base.partition("@")
+                try:
+                    got = library.get_prompt(name, int(ver) if ver else None)
+                except (KeyError, ValueError):
+                    raise HTTPException(404, f"prompt not found: {req.base}")
+                if got["role"] != req.role:
+                    raise HTTPException(400, f"{req.base} is a {got['role']} prompt, not {req.role}")
+                base = got["body"]
+        if req.mode == "hchat" and not req.confirm_real:
+            worst = promptmaker_mod.estimate_max_usd(req.model, promptmaker_mod.build_request(req.role, spec, req.instruction, base), eng.prices)
+            raise HTTPException(400, f"실제 LLM 호출은 비용이 듭니다 (모델 {req.model}, 최대 2회 시도, 최악 약 ${worst}). confirm_real=true 로 확인해 주세요")
+        return clean(promptmaker_mod.make, store=store, llm_factory=eng.llm_factory, prices=eng.prices, role=req.role, spec=spec, instruction=req.instruction,
+                     base=base, model=req.model, mode=req.mode)
 
     @app.post("/api/library/prompts")
     def prompts_save(req: PromptReq):
@@ -844,7 +889,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         projects.clear_final(deliverable_id)
         return project_view(d["project_id"])
 
-    def create_draft(project_id: str, deliverable_id: str, confirm_real: bool) -> tuple[str, dict]:
+    def create_draft(project_id: str, deliverable_id: str, confirm_real: bool, prompt_refs: dict | None = None) -> tuple[str, dict]:
         """Validate and record the run of one deliverable (not started): -> (run_id, settings). Used by the endpoint and by the pipeline.
         Nothing starts if the office says the project is not ready; a run on the real gateway must be confirmed (`confirm_real`)."""
         p = project_or_404(project_id)
@@ -862,6 +907,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         inp = clean(office.input_for, p, d, clean(projects.snapshot_inputs, project_id))
         overrides = office.overrides_for(settings)
         refs = {role: settings[f"prompt_{role}"] for role in ("writer", "reviewer") if settings.get(f"prompt_{role}")}
+        refs.update(prompt_refs or {})  # for this one run: try these prompts next to the project's
         try:
             run_id = eng.create(workflow, inp, with_prompts(workflow, overrides, refs), link={"project_id": project_id, "deliverable_id": deliverable_id})
         except (ValidationError, ValueError) as e:
@@ -871,7 +917,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
     @app.post("/api/projects/{project_id}/deliverables/{deliverable_id}/draft")
     def deliverable_draft(project_id: str, deliverable_id: str, req: DraftReq):
         """Start writing one deliverable (a cover-letter answer) from the project's verified material, with the project's settings."""
-        run_id, settings = create_draft(project_id, deliverable_id, req.confirm_real)
+        run_id, settings = create_draft(project_id, deliverable_id, req.confirm_real, req.prompt_refs)
         threading.Thread(target=eng.run_pass, args=(run_id,), daemon=True).start()
         return {"run_id": run_id, "mode": settings["mode"], "budget_usd": settings["budget_usd"]}
 
@@ -890,7 +936,8 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         if st["mode"] == "hchat" and not req.confirm_real:
             raise HTTPException(400, f"실제 웹 검색은 비용이 듭니다 (검색 {st['research_searches']}회까지, 최대 약 ${estimate_research_usd(st['model_researcher'], st['research_searches'], eng.prices)}). confirm_real=true 로 확인해 주세요")
         out = clean(research, store=store, llm_factory=eng.llm_factory, prices=eng.prices, company=subject["company"], role=subject.get("role", ""),
-                    model=st["model_researcher"], mode=st["mode"], max_searches=st["research_searches"], budget_usd=st["research_budget_usd"], link={"project_id": project_id})
+                    model=st["model_researcher"], mode=st["mode"], max_searches=st["research_searches"], budget_usd=st["research_budget_usd"], link={"project_id": project_id},
+                    guidance=st.get("guidance_researcher", ""))
         rid = projects.add_own_resource(project_id, f"회사 조사 — {subject['company']}", out["text"], office.research_role, source_name="web_search", source_type="research",
                                         converted_by="llm", convert_run_id=out["run_id"], meta={**out["meta"], "intended_role": office.research_role})
         return {"resource_id": rid, "run_id": out["run_id"], "warnings": out["warnings"], "cost_usd": out["cost_usd"], "searches": out["searches"],
@@ -908,10 +955,11 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         clean(projects.library.require_verified, [r["id"] for r in jd_rs + ev_rs])
         st = clean(office.clean_settings, p["settings"])
         if st["mode"] == "hchat" and not req.confirm_real:
-            worst = matching_mod.estimate_max_usd(st["model_matcher"], matching_mod.prepare(matching_mod.jd_text(jd_rs), ev_rs)["prompt"], eng.prices)
+            worst = matching_mod.estimate_max_usd(st["model_matcher"], matching_mod.prepare(matching_mod.jd_text(jd_rs), ev_rs, st.get("guidance_matcher", ""))["prompt"], eng.prices)
             raise HTTPException(400, f"실제 LLM 호출은 비용이 듭니다 (모델 {st['model_matcher']}, 최악 약 ${worst}, 예산 ${st['matching_budget_usd']}). confirm_real=true 로 확인해 주세요")
         out = clean(matching_mod.match, store=store, llm_factory=eng.llm_factory, prices=eng.prices, jd_resources=jd_rs, evidence=ev_rs,
-                    model=st["model_matcher"], mode=st["mode"], budget_usd=st["matching_budget_usd"], link={"project_id": project_id})
+                    model=st["model_matcher"], mode=st["mode"], budget_usd=st["matching_budget_usd"], link={"project_id": project_id},
+                    guidance=st.get("guidance_matcher", ""))
         return {"run_id": out["run_id"], "requirements": len(out["requirements"]), "gaps": sum(1 for r in out["requirements"] if r["status"] == "gap"),
                 "warnings": out["warnings"], "cost_usd": out["cost_usd"]}
 
@@ -973,7 +1021,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 return {"will": "skip", "reason": "직무 설명 또는 근거 자료가 없음", "est_usd": 0.0}
             if f["matching"] and not f["matching"]["stale"]:
                 return {"will": "skip", "reason": "매칭표가 이미 있음", "est_usd": 0.0}
-            return {"will": "run", "reason": "", "est_usd": usd(matching_mod.estimate_max_usd(st["model_matcher"], matching_mod.prepare(matching_mod.jd_text(jd_rs), ev_rs)["prompt"], eng.prices))}
+            return {"will": "run", "reason": "", "est_usd": usd(matching_mod.estimate_max_usd(st["model_matcher"], matching_mod.prepare(matching_mod.jd_text(jd_rs), ev_rs, st.get("guidance_matcher", ""))["prompt"], eng.prices))}
 
         def matching_fn(ctx):
             pl = matching_plan()
@@ -1012,7 +1060,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 return {"will": "skip", "reason": "답변이 2개 미만 (작성 뒤에 점검)", "est_usd": 0.0}
             if f["consistency"] and not f["consistency"]["stale"]:
                 return {"will": "skip", "reason": "점검 결과가 최신", "est_usd": 0.0}
-            return {"will": "run", "reason": "", "est_usd": usd(consistency_mod.estimate_max_usd(st["model_checker"], f["_answers"], eng.prices))}
+            return {"will": "run", "reason": "", "est_usd": usd(consistency_mod.estimate_max_usd(st["model_checker"], f["_answers"], eng.prices, st.get("guidance_checker", "")))}
 
         def consistency_fn(ctx):
             pl = consistency_plan()
@@ -1020,7 +1068,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 return {"outcome": "skipped", "note": pl["reason"]}
             ctx.guard(pl["est_usd"], "문항 간 점검")
             out = clean(consistency_mod.check, store=store, llm_factory=eng.llm_factory, prices=eng.prices, answers=project_facts(pid)["_answers"],
-                        model=st["model_checker"], mode=st["mode"], link={"project_id": pid})
+                        model=st["model_checker"], mode=st["mode"], link={"project_id": pid}, guidance=st.get("guidance_checker", ""))
             return {"outcome": "done", "note": f"겹치거나 어긋나는 곳 {len(out['issues'])}개"}
 
         return {"research": {"plan": research_plan, "fn": research_fn}, "matching": {"plan": matching_plan, "fn": matching_fn},

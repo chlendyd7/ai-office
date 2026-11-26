@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>프롬프트 작가</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#0f1318;--panel:#171c23;--panel2:#1d232c;--line:#2a313c;--text:#e6e9ee;--muted:#8b95a5;--accent:#5aa9ff;--ok:#3ecf8e;--warn:#f5b84a;--bad:#ef6b6b}
+@media (prefers-color-scheme:light){:root{--bg:#f4f6f9;--panel:#fff;--panel2:#f0f3f7;--line:#d9dee6;--text:#1b2230;--muted:#667085;--accent:#1f6fd1;--ok:#14935b;--warn:#b7791f;--bad:#d03b3b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,"Segoe UI","Malgun Gothic",sans-serif}
+button,input,textarea,select{font:inherit;color:inherit}
+main{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:14px;padding:14px}
+@media (max-width:900px){main{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:14px}
+.card h3{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted)}
+label{display:block;font-size:12px;color:var(--muted);margin:8px 0 2px}
+input,textarea,select{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+textarea{resize:vertical;min-height:90px}
+button{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:6px 14px;cursor:pointer;font-weight:600}
+button:disabled{opacity:.5;cursor:default}button.ok{background:var(--ok)}button.ghost{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.muted{color:var(--muted)}.err{color:var(--bad)}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:0 8px;font-size:11px;color:var(--muted);margin-left:4px}
+.unv{border:1px solid var(--warn);border-radius:8px;padding:8px 10px;margin:8px 0;font-size:12px;background:var(--panel2)}
+.p{padding:6px 0;border-bottom:1px dashed var(--line);font-size:13px}
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <div class="card"><h3>프롬프트 만들기 — 대충 쓴 글로</h3>
+      <div class="muted" style="font-size:12px">하고 싶은 것을 대충 적으면 LLM이 에이전트용 프롬프트 본문을 다듬어 <b>제안</b>합니다. 제안은 저장되지 않고, 읽어 보고 고친 뒤 <b>새 버전으로 저장</b>해야 합니다.
+        출력 형식·사실 가드·글자 수 안내 같은 <b>고정 규칙은 시스템이 본문 뒤에 항상 붙이므로</b> 프롬프트가 그것을 없앨 수 없고, 쓸 수 없는 변수나 빠진 필수 변수가 있으면 보여 주기 전에 걸러집니다.</div>
+      <div class="row"><div><label for="g-role">어느 에이전트의 프롬프트</label><select id="g-role"><option value="writer">작성자 (writer)</option><option value="reviewer">심사자 (reviewer)</option></select></div>
+        <div><label for="g-base">시작점</label><select id="g-base"></select></div></div>
+      <label for="g-text">하고 싶은 것 (대충 써도 됩니다)</label>
+      <textarea id="g-text" placeholder="예: 두괄식으로 쓰고, 첫 문장에 지원 직무와 핵심 강점을 넣어줘. 문장은 짧게, 수치가 있으면 먼저."></textarea>
+      <div class="row"><div><label for="g-mode">만드는 방법</label><select id="g-mode"><option value="fake">가짜 (무료, 요청을 반영하지 않는 시험용)</option><option value="hchat">실제 게이트웨이 (과금)</option></select></div>
+        <div><label for="g-model">모델 (실제일 때)</label><input id="g-model" value="claude-sonnet-5"></div></div>
+      <p style="margin:10px 0 0"><button id="g-go" type="button">만들기</button> <span id="g-msg" class="muted"></span></p>
+      <div id="g-out" hidden>
+        <div class="unv" id="g-notes"></div>
+        <label for="g-body">제안된 프롬프트 본문 (고쳐도 됩니다)</label>
+        <textarea id="g-body" style="min-height:260px"></textarea>
+        <div class="row"><div><label for="s-name">저장할 이름</label><input id="s-name" placeholder="예: 두괄식작성"></div><div><label for="s-note">메모 (선택)</label><input id="s-note" placeholder="무엇을 바꿨는지"></div></div>
+        <p style="margin:10px 0 0"><button id="s-save" class="ok" type="button">새 버전으로 저장</button> <span id="s-msg" class="muted"></span></p>
+      </div>
+    </div>
+  </section>
+  <section>
+    <div class="card"><h3>시험 작성 — 이전 프롬프트와 비교</h3>
+      <div class="muted" style="font-size:12px">같은 문항을 이 프롬프트로 한 번 더 써 봅니다(프로젝트의 설정은 바뀌지 않음). 결과는 AI Ops에서 이전 실행과 나란히 비교하세요. "더 낫다"는 주장하지 않고 직접 비교하게 합니다.</div>
+      <div class="row"><div><label for="t-project">프로젝트</label><select id="t-project"></select></div><div><label for="t-q">문항</label><select id="t-q"></select></div></div>
+      <div class="row"><div><label for="t-role">역할</label><select id="t-role"><option value="writer">작성자</option><option value="reviewer">심사자</option></select></div><div><label for="t-ver">프롬프트 (이름@버전)</label><select id="t-ver"></select></div></div>
+      <p style="margin:10px 0 0"><button id="t-go" type="button" class="ghost">시험 작성 시작</button> <span id="t-msg" class="muted"></span></p>
+    </div>
+    <div class="card"><h3>내 프롬프트</h3><div id="plist" class="muted">불러오는 중…</div></div>
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function call(method, path, body) {
+  const r = await fetch(path, {method, headers: {'content-type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail || r.status));
+  return j;
+}
+let prompts = [], projects = [];
+try { if (localStorage.getItem('makerMode')) $('#g-mode').value = localStorage.getItem('makerMode'); } catch (e) { /* the default stays */ }
+$('#g-mode').onchange = () => { try { localStorage.setItem('makerMode', $('#g-mode').value); } catch (e) { /* not remembered */ } };
+
+function renderBase() {
+  const role = $('#g-role').value;
+  $('#g-base').innerHTML = '<option value="">처음부터</option><option value="builtin">내장 기본 프롬프트</option>' +
+    prompts.filter(p => p.role === role).flatMap(p => [...p.versions].reverse().map(v => `<option value="${esc(p.name)}@${v.version}">${esc(p.name)}@${v.version}</option>`)).join('');
+}
+function renderTry() {
+  const role = $('#t-role').value;
+  $('#t-ver').innerHTML = prompts.filter(p => p.role === role).flatMap(p => [...p.versions].reverse().map(v => `<option value="${esc(p.name)}@${v.version}">${esc(p.name)}@${v.version}</option>`)).join('') || '<option value="">저장된 프롬프트가 없습니다</option>';
+}
+async function load() {
+  prompts = await call('GET', '/api/library/prompts?workflow=cover_letter');
+  projects = await call('GET', '/api/projects');
+  $('#plist').innerHTML = prompts.length ? prompts.map(p => `<div class="p"><b>${esc(p.name)}</b> <span class="tag">${p.role === 'writer' ? '작성자' : '심사자'}</span>
+      ${[...p.versions].reverse().map(v => `<div class="muted">v${v.version}${v.note ? ' — ' + esc(v.note) : ''}</div>`).join('')}</div>`).join('') : '아직 없습니다. 위에서 만들어 저장하세요.';
+  $('#t-project').innerHTML = projects.map(p => `<option value="${esc(p.id)}">${esc(p.title)}</option>`).join('') || '<option value="">프로젝트가 없습니다</option>';
+  renderBase(); renderTry(); await loadQuestions();
+}
+async function loadQuestions() {
+  const id = $('#t-project').value;
+  if (!id) { $('#t-q').innerHTML = ''; return; }
+  const v = await call('GET', '/api/projects/' + id);
+  $('#t-q').innerHTML = v.deliverables.map(d => `<option value="${esc(d.id)}">${esc(d.title.slice(0, 40))}</option>`).join('') || '<option value="">문항이 없습니다</option>';
+}
+$('#g-role').onchange = renderBase; $('#t-role').onchange = renderTry; $('#t-project').onchange = () => loadQuestions().catch(e => { $('#t-msg').textContent = e.message; });
+
+$('#g-go').onclick = async () => {
+  const mode = $('#g-mode').value, model = $('#g-model').value.trim();
+  $('#g-msg').className = 'muted'; $('#g-msg').textContent = '';
+  if (mode === 'hchat' && !confirm(`실제 게이트웨이로 만듭니다 (과금, 모델 ${model}, 최대 2회 시도, 한 번에 약 $0.02). 시작할까요?`)) return;
+  $('#g-go').disabled = true; $('#g-msg').textContent = '만드는 중… (수 초~수십 초)';
+  try {
+    const r = await call('POST', '/api/library/prompts/generate', {role: $('#g-role').value, instruction: $('#g-text').value, base: $('#g-base').value || null, mode, model, confirm_real: mode === 'hchat'});
+    $('#g-body').value = r.body; $('#g-out').hidden = false;
+    $('#g-notes').innerHTML = `<b>작가의 설명</b>: ${esc(r.notes || '(없음)')}${r.attempts > 1 ? ' · 첫 시도가 검증을 통과하지 못해 한 번 고쳐 다시 썼습니다' : ''} · $${r.cost_usd.toFixed(4)}<br>이 글은 제안입니다. 읽어 보고 고친 뒤 저장하세요. 저장해도 프로젝트에 자동으로 쓰이지 않습니다 — 프로젝트 설정에서 고르세요.`;
+    $('#g-msg').textContent = '';
+  } catch (e) { $('#g-msg').className = 'err'; $('#g-msg').textContent = e.message; }
+  $('#g-go').disabled = false;
+};
+$('#s-save').onclick = async () => {
+  $('#s-msg').className = 'muted'; $('#s-msg').textContent = '';
+  try {
+    const r = await call('POST', '/api/library/prompts', {workflow: 'cover_letter', role: $('#g-role').value, name: $('#s-name').value, body: $('#g-body').value, note: $('#s-note').value});
+    $('#s-msg').textContent = `저장했습니다: ${r.name}@${r.version} — 프로젝트 설정의 ${$('#g-role').value === 'writer' ? '작성자' : '심사자'} 프롬프트에서 고르거나 아래에서 시험해 보세요`;
+    await load();
+  } catch (e) { $('#s-msg').className = 'err'; $('#s-msg').textContent = e.message; }
+};
+$('#t-go').onclick = async () => {
+  $('#t-msg').className = 'muted'; $('#t-msg').textContent = '';
+  const pid = $('#t-project').value, did = $('#t-q').value, ref = $('#t-ver').value;
+  if (!pid || !did || !ref) { $('#t-msg').className = 'err'; $('#t-msg').textContent = '프로젝트·문항·프롬프트를 고르세요'; return; }
+  try {
+    const st = (await call('GET', '/api/projects/' + pid)).settings, real = st.mode === 'hchat';
+    if (real && !confirm(`실제 게이트웨이로 이 문항을 한 번 씁니다 (과금, 최대 $${st.budget_usd}). 시작할까요?`)) return;
+    const r = await call('POST', `/api/projects/${pid}/deliverables/${did}/draft`, {confirm_real: real, prompt_refs: {[$('#t-role').value]: ref}});
+    $('#t-msg').innerHTML = `시작했습니다 (${esc(ref)}). 끝나면 <a href="/ops#${esc(r.run_id)}" target="_blank" style="color:var(--accent)">AI Ops에서 이 실행</a>을 열고, 이전 실행과 두 개를 체크해 <b>비교</b>하세요.`;
+  } catch (e) { $('#t-msg').className = 'err'; $('#t-msg').textContent = e.message; }
+};
+addEventListener('keydown', e => {  // shown in a popup of another page: forward Esc so that page can close it
+  if (e.key === 'Escape' && window.parent !== window && !e.target.closest('textarea,input,select')) parent.postMessage({aiops: 'close'}, location.origin);
+});
+load().catch(e => { $('#plist').textContent = e.message; });
+</script>
+</body>
+</html>

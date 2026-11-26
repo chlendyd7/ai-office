@@ -20,7 +20,7 @@ import hashlib
 from .config import Criterion, LLMConfig, RunConfig
 from .jsonx import extract_json
 from .metered import BudgetExceeded, MeteredLLM
-from .research import single_model_pricing
+from .research import guidance_block, single_model_pricing
 from .store import RunStore
 from .summary import summarize
 
@@ -57,7 +57,7 @@ def _norm(s: str) -> str:
     return " ".join(s.split())
 
 
-def prepare(jd: str, evidence: list[dict]) -> dict:
+def prepare(jd: str, evidence: list[dict], guidance: str = "") -> dict:
     """Cap the texts the model sees and build the prompt. `evidence`: [{"id", "name", "text"}]. What does not fit is cut and reported:
     a cut-off part can only show up as a gap, so the user must know it was not read.
     -> {"prompt", "jd", "evidence": [{"n", "id", "name", "text"}], "warnings"}"""
@@ -77,7 +77,7 @@ def prepare(jd: str, evidence: list[dict]) -> dict:
         room -= len(text)
         used.append({"n": len(used) + 1, "id": r["id"], "name": r["name"], "text": text})
     body = "[직무 설명]\n" + jd + "\n\n[내 자료]\n" + "\n\n".join(f"[자료 {e['n']}: {e['name']}]\n{e['text']}" for e in used)
-    return {"prompt": HEAD + "\n" + body + "\n" + FORMAT, "jd": jd, "evidence": used, "warnings": warnings}
+    return {"prompt": HEAD + guidance_block(guidance) + "\n" + body + "\n" + FORMAT, "jd": jd, "evidence": used, "warnings": warnings}
 
 
 def estimate_max_usd(model: str, prompt: str, prices: dict[str, dict]) -> float:
@@ -131,7 +131,7 @@ def jd_text(jd_resources: list[dict]) -> str:
 
 
 def match(*, store: RunStore, llm_factory, prices: dict[str, dict], jd_resources: list[dict], evidence: list[dict], model: str = DEFAULT_MODEL,
-          mode: str = "hchat", budget_usd: float = DEFAULT_BUDGET_USD, link: dict | None = None) -> dict:
+          mode: str = "hchat", budget_usd: float = DEFAULT_BUDGET_USD, link: dict | None = None, guidance: str = "") -> dict:
     """`jd_resources`, `evidence`: [{"id", "name", "text", ...}]. -> {"run_id", "requirements", "dropped", "warnings", "inputs", "cost_usd", "tokens_in", "tokens_out"}.
     Raises MatchError. Every attempt, even a refused or failed one, leaves a `match` run in the record."""
     jd = jd_text(jd_resources)
@@ -139,7 +139,7 @@ def match(*, store: RunStore, llm_factory, prices: dict[str, dict], jd_resources
         raise MatchError("직무 설명이 없어 요구사항을 뽑을 수 없습니다 (직무 설명 자료를 붙이세요)")
     if not evidence:
         raise MatchError("비교할 내 자료가 없습니다 (근거 자료를 붙이세요)")
-    prep = prepare(jd, evidence)
+    prep = prepare(jd, evidence, guidance)
     cfg = RunConfig(workflow="match", rubric=[Criterion(name="-")], budget_usd=budget_usd,
                     llm=LLMConfig(mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=180, max_retries=1), **single_model_pricing(model, prices))
     run_id = store.new_run_id()

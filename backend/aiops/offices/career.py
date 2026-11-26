@@ -163,6 +163,10 @@ SETTINGS_FIELDS = [
     {"name": "matching_budget_usd", "label": "매칭표 예산 USD", "type": "decimal", "default": 0.05, "min": 0.005, "max": 1},
     {"name": "model_checker", "label": "문항 간 점검 모델", "type": "text", "default": "claude-haiku-4-5"},
     {"name": "project_budget_usd", "label": "프로젝트 전체 예산 USD (전체 시작이 이 한도 안에서만 진행)", "type": "decimal", "default": 0.5, "min": 0.01, "max": 20},
+    {"name": "model_promptmaker", "label": "프롬프트 작가 모델", "type": "text", "default": "claude-sonnet-5"},
+    {"name": "guidance_researcher", "label": "회사 조사 추가 지침 (비우면 없음)", "type": "textarea", "required": False},
+    {"name": "guidance_matcher", "label": "매칭표 추가 지침 (비우면 없음)", "type": "textarea", "required": False},
+    {"name": "guidance_checker", "label": "문항 간 점검 추가 지침 (비우면 없음)", "type": "textarea", "required": False},
     {"name": "prompt_writer", "label": "작성자 프롬프트 (라이브러리: 이름 또는 이름@버전, 비우면 내장)", "type": "text", "required": False},
     {"name": "prompt_reviewer", "label": "심사자 프롬프트 (라이브러리: 이름 또는 이름@버전, 비우면 내장)", "type": "text", "required": False},
 ]
@@ -170,6 +174,7 @@ AGENTS = [
     {"key": "researcher", "label": "회사 조사", "stage": "company_research", "prompt_role": None},
     {"key": "matcher", "label": "매칭", "stage": "matching", "prompt_role": None},
     {"key": "checker", "label": "문항 간 점검", "stage": "consistency", "prompt_role": None},
+    {"key": "promptmaker", "label": "프롬프트 작가", "stage": "prompts", "prompt_role": None},
     {"key": "writer", "label": "작성자", "stage": "drafting", "prompt_role": "writer"},
     {"key": "reviewer", "label": "심사자", "stage": "drafting", "prompt_role": "reviewer"},
 ]

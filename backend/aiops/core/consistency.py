@@ -14,7 +14,7 @@ import hashlib
 from .config import Criterion, LLMConfig, RunConfig
 from .jsonx import extract_json
 from .metered import BudgetExceeded, MeteredLLM
-from .research import single_model_pricing
+from .research import guidance_block, single_model_pricing
 from .store import RunStore
 from .summary import summarize
 
@@ -56,14 +56,14 @@ def is_stale(report_inputs: list[dict], current: list[dict]) -> bool:
     return key(report_inputs) != key(current)
 
 
-def prepare(answers: list[dict]) -> str:
+def prepare(answers: list[dict], guidance: str = "") -> str:
     body = "\n\n".join(f"[문항 {i}] {a['title']}\n{a['text'][:ANSWER_CHARS]}" for i, a in enumerate(answers, 1))
-    return PROMPT_HEAD + "\n[문항별 답변]\n" + body + "\n" + FORMAT
+    return PROMPT_HEAD + guidance_block(guidance) + "\n[문항별 답변]\n" + body + "\n" + FORMAT
 
 
-def estimate_max_usd(model: str, answers: list[dict], prices: dict[str, dict]) -> float:
+def estimate_max_usd(model: str, answers: list[dict], prices: dict[str, dict], guidance: str = "") -> float:
     p = prices.get(model) or {"in_per_1k": 0.003, "out_per_1k": 0.015}
-    return round(len(prepare(answers)) // 2 / 1000 * p["in_per_1k"] + MAX_TOKENS / 1000 * p["out_per_1k"], 4)
+    return round(len(prepare(answers, guidance)) // 2 / 1000 * p["in_per_1k"] + MAX_TOKENS / 1000 * p["out_per_1k"], 4)
 
 
 def check_issues(raw: object, answers: list[dict]) -> tuple[list[dict], int]:
@@ -94,7 +94,7 @@ def check_issues(raw: object, answers: list[dict]) -> tuple[list[dict], int]:
 
 
 def check(*, store: RunStore, llm_factory, prices: dict[str, dict], answers: list[dict], model: str = DEFAULT_MODEL, mode: str = "hchat",
-          budget_usd: float = DEFAULT_BUDGET_USD, link: dict | None = None) -> dict:
+          budget_usd: float = DEFAULT_BUDGET_USD, link: dict | None = None, guidance: str = "") -> dict:
     """`answers`: [{"id", "title", "text"}] (at least two). -> {"run_id", "issues", "dropped", "warnings", "cost_usd"}. Raises ConsistencyError."""
     if len(answers) < 2:
         raise ConsistencyError("비교할 답변이 두 개 이상 있어야 합니다")
@@ -111,7 +111,7 @@ def check(*, store: RunStore, llm_factory, prices: dict[str, dict], answers: lis
 
     try:
         llm = MeteredLLM(llm_factory(cfg.llm), store, run_id, cfg)
-        raw = llm.complete(agent="checker", purpose="consistency", round=1, prompt=prepare(answers), meta={"answers": answers})
+        raw = llm.complete(agent="checker", purpose="consistency", round=1, prompt=prepare(answers, guidance), meta={"answers": answers})
     except BudgetExceeded as e:
         raise fail(f"점검 비용 상한(${budget_usd})을 넘을 수 있어 호출하지 않았습니다: {e}")
     except Exception as e:

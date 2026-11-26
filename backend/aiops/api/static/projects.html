@@ -59,7 +59,7 @@ button.sm{padding:2px 9px;font-size:12px}
 </head>
 <body>
 <header><b>프로젝트</b><a href="/office">Office</a><a href="/ops">AI Ops</a><button class="ghost sm" id="open-lib" type="button">📁 자료실</button><span id="hdr-msg" class="muted"></span></header>
-<div id="rs-modal" class="modal" hidden><div class="mbox" role="dialog" aria-label="자료실"><div class="mhead"><b>자료실 — 내 리소스</b><span class="sp"></span><span class="muted" style="font-size:12px">올리기 · 붙여넣기 · 글자 확인과 검수 · 삭제</span><button class="ghost sm" id="rs-close" type="button">닫기 (Esc)</button></div><iframe id="rs-frame" title="자료실" src="about:blank"></iframe></div></div>
+<div id="rs-modal" class="modal" hidden><div class="mbox" role="dialog" aria-label="자료실"><div class="mhead"><b id="rs-title">자료실 — 내 리소스</b><span class="sp"></span><span class="muted" style="font-size:12px">올리기 · 붙여넣기 · 글자 확인과 검수 · 삭제</span><button class="ghost sm" id="rs-close" type="button">닫기 (Esc)</button></div><iframe id="rs-frame" title="자료실" src="about:blank"></iframe></div></div>
 <main>
   <section>
     <div class="card"><h3>새 프로젝트</h3>
@@ -91,15 +91,22 @@ let offices = {}, officeKey = '', list = [], view = null, libRes = [], ownRes = 
 const office = () => offices[view ? view.project.office : officeKey];
 
 /* ---------- forms generated from the office's declaration ---------- */
+function promptOptions(role, v) {  // the latest version of a library prompt, or one pinned
+  const mine = libPrompts.filter(p => p.role === role);
+  return `<option value="">내장 기본</option>${mine.map(p => `<option value="${esc(p.name)}" ${v === p.name ? 'selected' : ''}>${esc(p.name)} (최신)</option>`
+    + [...p.versions].reverse().map(x => `<option value="${esc(p.name)}@${x.version}" ${v === p.name + '@' + x.version ? 'selected' : ''}>${esc(p.name)}@${x.version}</option>`).join('')).join('')}`;
+}
+async function refreshPromptSelects() {  // after the prompt maker popup closes: only the pickers are redrawn, nothing typed is lost
+  libPrompts = await call('GET', '/api/library/prompts');
+  document.querySelectorAll('#settings select[data-f^=prompt_]').forEach(sel => { const v = sel.value; sel.innerHTML = promptOptions(sel.dataset.f.slice(7), v); sel.value = v; });
+}
 function fieldHtml(f, v, pre) {
   const id = `${pre}-${f.name}`, lab = `<label for="${id}">${esc(f.label)}${f.required ? ' *' : ''}</label>`;
   v = v ?? f.default ?? '';
   if (f.type === 'bool') return `<label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="${id}" data-f="${esc(f.name)}" data-bool style="width:auto" ${v ? 'checked' : ''}> ${esc(f.label)}</label>`;
-  if (f.name.startsWith('prompt_')) {  // a library prompt for this agent: the latest version, or one pinned
-    const role = f.name.slice(7), mine = libPrompts.filter(p => p.role === role);
-    return lab + `<select id="${id}" data-f="${esc(f.name)}"><option value="">내장 기본</option>${mine.map(p => `<option value="${esc(p.name)}" ${v === p.name ? 'selected' : ''}>${esc(p.name)} (최신)</option>`
-      + [...p.versions].reverse().map(x => `<option value="${esc(p.name)}@${x.version}" ${v === p.name + '@' + x.version ? 'selected' : ''}>${esc(p.name)}@${x.version}</option>`).join('')).join('')}</select>`;
-  }
+  if (f.name.startsWith('prompt_')) return lab + `<select id="${id}" data-f="${esc(f.name)}">${promptOptions(f.name.slice(7), v)}</select>`;  // a library prompt for this agent
+  if (f.name.startsWith('guidance_')) return lab + `<textarea id="${id}" data-f="${esc(f.name)}" placeholder="대충 적고 아래 버튼으로 다듬을 수 있습니다 (이 에이전트의 기본 규칙과 출력 형식은 바뀌지 않습니다)">${esc(v)}</textarea>`
+    + `<div style="margin:2px 0 6px"><button class="ghost sm" type="button" data-act="refine" data-g="${esc(f.name)}">LLM으로 다듬기</button> <span class="muted" data-refine-msg="${esc(f.name)}" style="font-size:12px"></span></div>`;
   if (f.type === 'textarea') return lab + `<textarea id="${id}" data-f="${esc(f.name)}">${esc(v)}</textarea>`;
   if (f.type === 'select') return lab + `<select id="${id}" data-f="${esc(f.name)}">${f.options.map(o => `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(f.option_labels?.[o] ?? o)}</option>`).join('')}</select>`;
   return lab + `<input id="${id}" data-f="${esc(f.name)}" type="${f.type === 'number' || f.type === 'decimal' ? 'number' : 'text'}" ${f.type === 'number' ? 'min="' + (f.min ?? 1) + '"' : f.type === 'decimal' ? 'step="any"' : ''} value="${esc(v)}">`;
@@ -221,7 +228,7 @@ function render() {
       <div class="muted" style="font-size:12px">일하는 에이전트: ${o.agents.map(a => esc(a.label)).join(', ')}. 문항 하나를 쓸 때마다 적용됩니다. <b>기본은 무료 가짜 LLM</b>이고, 실제 게이트웨이는 아래에서 직접 고릅니다.</div>
       <div class="row">${o.run_settings_fields.filter(f => f.type !== 'bool').map(f => `<div>${fieldHtml(f, view.settings[f.name], 's')}</div>`).join('')}</div>
       ${o.run_settings_fields.filter(f => f.type === 'bool').map(f => fieldHtml(f, view.settings[f.name], 's')).join('')}
-      <p style="margin:8px 0 0"><button data-act="save-settings">설정 저장</button></p></div>
+      <p style="margin:8px 0 0"><button data-act="save-settings">설정 저장</button> <button class="ghost" type="button" data-act="open-prompts">📝 프롬프트 작가 — 작성자·심사자 프롬프트를 LLM으로 만들기</button></p></div>
 
     <div class="card"><h3>자료 — 이 프로젝트가 쓰는 것</h3>
       ${view.resources.length ? view.resources.map(r => `<div class="res"><span class="nm"><b>${esc(r.name)}</b> <span class="tag">${esc(labels[r.role] ?? r.role)}</span>
@@ -418,6 +425,16 @@ $('#detail').addEventListener('click', async e => {
       await call('DELETE', '/api/projects/' + pid); view = null; await loadList(); return render();
     }
     if (act === 'open-library') return openLibrary();
+    if (act === 'open-prompts') return openLibrary('/prompts', '프롬프트 작가');
+    if (act === 'refine') {  // the box's own text is the rough instruction; the proposal replaces it in the box (saved only with 설정 저장)
+      const f = b.dataset.g, box = $(`#settings [data-f=${f}]`), msg = $(`[data-refine-msg=${f}]`), st = view.settings, real = st.mode === 'hchat';
+      if (!box.value.trim()) { msg.textContent = '먼저 대충이라도 적어 주세요'; return; }
+      if (real && !confirm(`실제 게이트웨이로 다듬습니다 (과금, 모델 ${st.model_promptmaker}, 최대 2회 시도, 한 번에 약 $0.02). 시작할까요?`)) return;
+      msg.textContent = '다듬는 중…';
+      const r = await call('POST', '/api/library/prompts/generate', {role: 'guidance', instruction: box.value, mode: st.mode, model: st.model_promptmaker, confirm_real: real});
+      box.value = r.body; msg.textContent = `다듬었습니다 · $${r.cost_usd.toFixed(4)} — 읽어 보고 고친 뒤 '설정 저장'을 눌러야 적용됩니다`;
+      return;
+    }
     if (act === 'pl-start') {
       const real = plan.mode === 'hchat';
       if (real && !confirm(`실제 게이트웨이로 진행합니다 (과금). 최악 합계 약 $${plan.total_est_usd} · 프로젝트 예산 $${plan.budget_usd}. 예산을 넘을 수 있으면 그 단계 전에 멈춥니다. 시작할까요?`)) return;
@@ -503,11 +520,11 @@ $('#detail').addEventListener('drop', e => { if (e.target.closest('#drop')) uplo
 
 /* ---------- the 자료실 popup: my resources, managed in /resources ---------- */
 const libOpen = () => !$('#rs-modal').hidden;
-function openLibrary() { $('#rs-frame').src = '/resources'; $('#rs-modal').hidden = false; }
+function openLibrary(url = '/resources', title = '자료실 — 내 리소스') { $('#rs-title').textContent = title; $('#rs-frame').src = url; $('#rs-modal').hidden = false; }
 async function closeLibrary() {
   if (!libOpen()) return;
   $('#rs-modal').hidden = true; $('#rs-frame').src = 'about:blank';
-  try { await refreshLibSelect(); } catch (e) { say(e.message, true); }
+  try { await refreshLibSelect(); await refreshPromptSelects(); } catch (e) { say(e.message, true); }  // what was made in the popup is there to pick
 }
 $('#open-lib').onclick = openLibrary;
 $('#rs-close').onclick = closeLibrary;

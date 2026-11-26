@@ -35,6 +35,11 @@ class FakeLLM:
                           "1. 지원동기를 서술하시오 (800자 이내, 공백 포함)\n2. 협업 경험을 쓰시오 (공백 제외 500자)")
             text = json.dumps({"transcript": transcript, "company": "가짜회사", "role": "가짜직무", "items": [
                 {"title": "지원동기를 서술하시오", "limit_text": "800자 이내, 공백 포함"}, {"title": "협업 경험을 쓰시오", "limit_text": "공백 제외 500자"}]}, ensure_ascii=False)
+        elif purpose == "promptmaker":  # keeps the existing text (or writes a plain one) and adds the variables a template must contain
+            req, base = meta.get("required") or [], meta.get("base") or ""
+            body = base or ("가짜 지침: 핵심 경험 위주로 간결하게 쓴다." if not meta.get("vars") else "(가짜 생성 프롬프트: 요청을 반영하지 않음)")
+            body += "".join(f"\n{{{{{v}}}}}" for v in req if "{{" + v + "}}" not in body)
+            text = json.dumps({"body": body, "notes": "가짜 작가: 요청을 반영하지 않고 필수 변수만 채웠습니다"}, ensure_ascii=False)
         elif purpose == "consistency":  # the first words of the first two answers are "the same story"
             ans = meta.get("answers") or []
             text = json.dumps({"issues": [{"kind": "overlap", "note": "두 답변이 같은 문장으로 시작합니다 (가짜 점검)", "quotes": [
