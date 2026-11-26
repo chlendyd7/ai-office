@@ -228,7 +228,7 @@ function render() {
       <div class="muted" style="font-size:12px">일하는 에이전트: ${o.agents.map(a => esc(a.label)).join(', ')}. 문항 하나를 쓸 때마다 적용됩니다. <b>기본은 무료 가짜 LLM</b>이고, 실제 게이트웨이는 아래에서 직접 고릅니다.</div>
       <div class="row">${o.run_settings_fields.filter(f => f.type !== 'bool').map(f => `<div>${fieldHtml(f, view.settings[f.name], 's')}</div>`).join('')}</div>
       ${o.run_settings_fields.filter(f => f.type === 'bool').map(f => fieldHtml(f, view.settings[f.name], 's')).join('')}
-      <p style="margin:8px 0 0"><button data-act="save-settings">설정 저장</button> <button class="ghost" type="button" data-act="open-prompts">📝 프롬프트 작가 — 작성자·심사자 프롬프트를 LLM으로 만들기</button></p></div>
+      <p style="margin:8px 0 0"><button data-act="save-settings">설정 저장</button> <button class="ghost" type="button" data-act="open-prompts">📝 프롬프트 작가 — 작성자·심사자 프롬프트를 LLM으로 만들기</button> <button class="ghost" type="button" data-act="open-agents">🧩 에이전트 추가·순서</button></p></div>
 
     <div class="card"><h3>자료 — 이 프로젝트가 쓰는 것</h3>
       ${view.resources.length ? view.resources.map(r => `<div class="res"><span class="nm"><b>${esc(r.name)}</b> <span class="tag">${esc(labels[r.role] ?? r.role)}</span>
@@ -378,10 +378,12 @@ function renderOwn(labels) {  // what belongs to this project alone: including t
   const attached = new Set(view.resources.map(r => r.id));
   return `<h3 style="margin-top:14px">이 프로젝트 전용 자료 관리</h3>` + mine.map(r => `<div class="res"><span class="nm"><b>${esc(r.name)}</b>
       ${r.review_status !== 'verified' ? '<span class="tag warn">검수 전</span>' : attached.has(r.id) ? '<span class="tag ok">사용 중</span>' : '<span class="tag">안 쓰는 중</span>'}</span>
-      <span class="muted">${esc(r.source_type)} · ${fmt(r.chars)}자${r.source_type === 'research' ? ' · 웹 검색' : r.converted_by !== 'text' ? ' · LLM 변환' : ''}</span>
+      <span class="muted">${esc(r.source_type)} · ${fmt(r.chars)}자${r.source_type === 'research' ? ' · 웹 검색' : r.source_type === 'custom' ? ' · 추가 에이전트' : r.converted_by !== 'text' ? ' · LLM 변환' : ''}</span>
       <button class="ghost sm" data-act="review" data-id="${esc(r.id)}">내용 확인</button><button class="ghost sm" data-act="own-del" data-id="${esc(r.id)}">삭제</button></div>
       ${reviewing && reviewing.id === r.id ? `<div class="unv">${r.review_status !== 'verified' ? (r.source_type === 'research'
           ? '<b>⚠ 검수 전</b> — 웹 검색으로 만든 조사 글입니다. 문장 뒤의 [번호]는 맨 아래 출처 목록의 페이지입니다. <b>번호가 없는 문장은 근거가 없는 것</b>이니 주소를 열어 사실인지 확인하고, 틀린 곳은 고친 뒤 <b>검수 완료</b>를 누르면 프로젝트 자료가 됩니다.'
+          : r.source_type === 'custom'
+          ? '<b>⚠ 검수 전</b> — 추가한 에이전트가 만든 글입니다. 이 에이전트에는 인용 확인·지어낸 수치 가드가 없으니 <b>한 줄씩 직접 읽고</b> 틀린 곳을 고친 뒤 <b>검수 완료</b>를 누르면 프로젝트 자료(고른 역할)가 되어 비로소 다른 에이전트가 읽습니다.'
           : '<b>⚠ 검수 전</b> — 원본 파일과 대조해 틀린 곳을 고친 뒤 <b>검수 완료</b>를 누르면 프로젝트 자료가 됩니다.') : '내용을 고칠 수 있습니다.'}
         <textarea id="rv-text" style="min-height:200px;margin-top:6px">${esc(reviewing.text)}</textarea>
         <p style="margin:6px 0 0"><button class="sm ghost" data-act="rv-save" data-id="${esc(r.id)}">고친 내용 저장</button>
@@ -426,6 +428,7 @@ $('#detail').addEventListener('click', async e => {
     }
     if (act === 'open-library') return openLibrary();
     if (act === 'open-prompts') return openLibrary('/prompts', '프롬프트 작가');
+    if (act === 'open-agents') return openLibrary('/agents#' + pid, '에이전트');
     if (act === 'refine') {  // the box's own text is the rough instruction; the proposal replaces it in the box (saved only with 설정 저장)
       const f = b.dataset.g, box = $(`#settings [data-f=${f}]`), msg = $(`[data-refine-msg=${f}]`), st = view.settings, real = st.mode === 'hchat';
       if (!box.value.trim()) { msg.textContent = '먼저 대충이라도 적어 주세요'; return; }
@@ -520,11 +523,15 @@ $('#detail').addEventListener('drop', e => { if (e.target.closest('#drop')) uplo
 
 /* ---------- the 자료실 popup: my resources, managed in /resources ---------- */
 const libOpen = () => !$('#rs-modal').hidden;
-function openLibrary(url = '/resources', title = '자료실 — 내 리소스') { $('#rs-title').textContent = title; $('#rs-frame').src = url; $('#rs-modal').hidden = false; }
+let popupUrl = '';
+function openLibrary(url = '/resources', title = '자료실 — 내 리소스') { popupUrl = url; $('#rs-title').textContent = title; $('#rs-frame').src = url; $('#rs-modal').hidden = false; }
 async function closeLibrary() {
   if (!libOpen()) return;
   $('#rs-modal').hidden = true; $('#rs-frame').src = 'about:blank';
-  try { await refreshLibSelect(); await refreshPromptSelects(); } catch (e) { say(e.message, true); }  // what was made in the popup is there to pick
+  try {
+    await refreshLibSelect(); await refreshPromptSelects();  // what was made in the popup is there to pick
+    if (view && popupUrl.startsWith('/agents')) { view = await call('GET', '/api/projects/' + view.project.id); await refreshAux(); render(); }  // only the agents popup changes the steps (the other popups must not redraw the forms: nothing typed may be lost)
+  } catch (e) { say(e.message, true); }
 }
 $('#open-lib').onclick = openLibrary;
 $('#rs-close').onclick = closeLibrary;

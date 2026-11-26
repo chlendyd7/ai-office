@@ -35,6 +35,8 @@ class FakeLLM:
                           "1. 지원동기를 서술하시오 (800자 이내, 공백 포함)\n2. 협업 경험을 쓰시오 (공백 제외 500자)")
             text = json.dumps({"transcript": transcript, "company": "가짜회사", "role": "가짜직무", "items": [
                 {"title": "지원동기를 서술하시오", "limit_text": "800자 이내, 공백 포함"}, {"title": "협업 경험을 쓰시오", "limit_text": "공백 제외 500자"}]}, ensure_ascii=False)
+        elif purpose == "custom":  # says which inputs it was given, so a screen test can see the picking worked
+            text = f"(가짜 추가 에이전트 '{meta.get('label', '')}') 받은 입력: {', '.join(meta.get('inputs') or []) or '없음'}"
         elif purpose == "promptmaker":  # keeps the existing text (or writes a plain one) and adds the variables a template must contain
             req, base = meta.get("required") or [], meta.get("base") or ""
             body = base or ("가짜 지침: 핵심 경험 위주로 간결하게 쓴다." if not meta.get("vars") else "(가짜 생성 프롬프트: 요청을 반영하지 않음)")

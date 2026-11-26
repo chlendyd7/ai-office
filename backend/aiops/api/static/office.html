@@ -521,7 +521,9 @@ function closeOps(){$('modal').hidden=true;$('mframe').src='about:blank';loadPro
 /* places on the floor that open a screen in the same popup (floor coordinates, 320x180) */
 const HOTSPOTS=[
   {x:222,y:8,w:96,h:64,url:'/resources',title:'자료실 — 내 리소스',tip:'자료실: 내 리소스 (클릭)'},          // the bookshelf and its label
-  {x:228,y:80,w:88,h:30,url:'/projects',title:'프로젝트',tip:'프로젝트: 공고·문항·자료 넣기 (클릭)'}  // the project desk
+  {x:228,y:80,w:88,h:30,url:'/projects',title:'프로젝트',tip:'프로젝트: 공고·문항·자료 넣기 (클릭)'},  // the project desk
+  {x:18,y:33,w:180,h:44,url:'/agents',title:'에이전트',tip:'에이전트: 순서·켜고 끄기·추가 (클릭)'},  // the writing and review teams' desks
+  {x:18,y:85,w:180,h:43,url:'/agents',title:'에이전트',tip:'예비 자리: 에이전트 추가·순서 (클릭)'}  // the spare seats: where an added agent sits
 ];
 const spotAt=e=>{const r=view.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*W,y=(e.clientY-r.top)/r.height*H;
   return HOTSPOTS.find(s=>x>=s.x&&x<=s.x+s.w&&y>=s.y&&y<=s.y+s.h)};
@@ -549,7 +551,7 @@ const PLS={done:'완료',stopped:'중지됨',failed:'실패',running:'진행 중
 function pipelineBlock(p){  // run it all: where it is, and the start / stop buttons (the start asks first when it costs money)
   const pl=p.status.pipeline,run=pl&&pl.state==='running';
   return `<div class="note" style="margin-top:0"><b>전체 시작</b> ${pl?`— ${PLS[pl.state]||esc(pl.state)}${run&&pl.label?' · '+esc(pl.label)+(pl.note?' · '+esc(pl.note):''):''}${pl.message?'<div>'+esc(pl.message)+'</div>':''}`:'— 아직 안 함'}
-    <div class="btns" style="margin-top:8px">${run?`<button class="warn" data-plstop="${esc(p.id)}">중지</button>`:`<button class="go" data-plstart="${esc(p.id)}">전체 시작</button>`}</div><div id="plerr" class="errtxt"></div></div>`;
+    <div class="btns" style="margin-top:8px"><button class="opsb" data-agents="${esc(p.id)}" title="이 프로젝트의 에이전트 순서·추가">에이전트</button>${run?`<button class="warn" data-plstop="${esc(p.id)}">중지</button>`:`<button class="go" data-plstart="${esc(p.id)}">전체 시작</button>`}</div><div id="plerr" class="errtxt"></div></div>`;
 }
 function renderProject(){
   const p=pjs.find(x=>x.id===curPj);
@@ -601,6 +603,7 @@ $('detail').onclick=async e=>{
       if(real&&!confirm('실제 게이트웨이로 진행합니다 (과금). 최악 합계 약 $'+plan.total_est_usd+' · 프로젝트 예산 $'+plan.budget_usd+'. 예산을 넘을 수 있으면 그 단계 전에 멈춥니다. 시작할까요?'))return;
       await api('/api/projects/'+id+'/pipeline/start',{confirm_real:real});loadProjects().catch(()=>{})}
     catch(err){$('plerr').textContent=err.message}return}
+  if(e.target.dataset.agents)return openFrame('/agents#'+encodeURIComponent(e.target.dataset.agents),'에이전트');
   if(e.target.dataset.pjopen)return openFrame('/projects#'+encodeURIComponent(e.target.dataset.pjopen),'프로젝트');
   if(e.target.dataset.pjrun)return select(e.target.dataset.pjrun,true);  // to the decision screen of that run
   if(e.target.dataset.ops)return openOps(cur);

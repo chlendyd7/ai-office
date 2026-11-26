@@ -71,6 +71,64 @@ def parse_limit(title: str, limit_text: str) -> dict:
     return {"spec": spec, "warnings": warnings}
 
 
+CUSTOM_INPUTS = [{"key": "jd", "label": "직무 설명"}, {"key": "evidence", "label": "내 근거 자료 (추가 정보 답변 포함)"},
+                 {"key": "research", "label": "회사 조사 글 (검수한 것만)"}, {"key": "matching", "label": "매칭표 (모델이 만든 표)"},
+                 {"key": "answers", "label": "지금까지의 답변 (최종본, 없으면 최신 초안)"}, {"key": "questions", "label": "문항 목록"}]
+CUSTOM_AFTER = [{"key": "start", "label": "맨 처음"}, {"key": "research", "label": "회사 조사 뒤"}, {"key": "matching", "label": "매칭표 뒤"},
+                {"key": "drafting", "label": "문항 작성 뒤"}, {"key": "consistency", "label": "문항 간 점검 뒤"}]
+BUILTIN_STEPS = ("research", "matching", "drafting", "consistency")
+MAX_CUSTOM = 8
+
+
+def check_settings(st: dict) -> dict:
+    """Validates the structured settings: which built-in steps are on, and the agents a person added. A bad entry is refused with the reason
+    (never silently dropped: a person who saved something expects it to be there)."""
+    import uuid
+
+    on = st.get("pipeline_enabled")
+    if on is not None:
+        if not isinstance(on, dict) or any(k not in BUILTIN_STEPS or not isinstance(v, bool) for k, v in on.items()):
+            raise ValueError(f"pipeline_enabled must map step names ({', '.join(BUILTIN_STEPS)}) to true/false")
+    ca = st.get("custom_agents")
+    if ca is None:
+        return st
+    if not isinstance(ca, list) or len(ca) > MAX_CUSTOM:
+        raise ValueError(f"custom_agents must be a list of at most {MAX_CUSTOM} agents")
+    ids = {a.get("id") for a in ca if isinstance(a, dict) and a.get("id")}
+    out, seen = [], set()
+    allowed = {i["key"] for i in CUSTOM_INPUTS} | {f"custom:{i}" for i in ids}
+    for n, a in enumerate(ca, 1):
+        if not isinstance(a, dict):
+            raise ValueError(f"custom agent {n}: must be an object")
+        label, guidance = str(a.get("label", "")).strip(), str(a.get("guidance", "")).strip()
+        if not label or len(label) > 30:
+            raise ValueError(f"custom agent {n}: 이름은 1~30자여야 합니다")
+        if not guidance or len(guidance) > 4000:
+            raise ValueError(f"'{label}': 지침은 1~4000자여야 합니다")
+        aid = str(a.get("id") or uuid.uuid4().hex[:6])
+        if not aid.isalnum() or len(aid) > 12 or aid in seen:
+            raise ValueError(f"'{label}': id가 올바르지 않거나 겹칩니다")
+        seen.add(aid)
+        inputs = a.get("inputs") or []
+        if not isinstance(inputs, list) or any(i not in allowed or i == f"custom:{aid}" for i in inputs):
+            raise ValueError(f"'{label}': 입력은 {', '.join(sorted(allowed - {f'custom:{aid}'}))} 중에서만 고를 수 있습니다")
+        after = a.get("after") or "matching"
+        if after not in {i["key"] for i in CUSTOM_AFTER}:
+            raise ValueError(f"'{label}': 위치는 {', '.join(i['key'] for i in CUSTOM_AFTER)} 중 하나여야 합니다")
+        role = a.get("output_role") or "reference"
+        if role not in ("reference", "evidence"):
+            raise ValueError(f"'{label}': 결과 역할은 reference(참고) 또는 evidence(근거)여야 합니다")
+        try:
+            budget = float(a.get("budget_usd", 0.05))
+        except (TypeError, ValueError):
+            raise ValueError(f"'{label}': 예산은 숫자여야 합니다")
+        if not 0.005 <= budget <= 1:
+            raise ValueError(f"'{label}': 예산은 $0.005~$1 사이여야 합니다")
+        out.append({"id": aid, "label": label, "model": str(a.get("model") or "claude-haiku-4-5").strip(), "guidance": guidance, "inputs": inputs, "after": after,
+                    "output_role": role, "budget_usd": budget, "enabled": bool(a.get("enabled", True))})
+    return {**st, "custom_agents": out}
+
+
 STATUS_LABELS = {"waiting": "결정 필요", "running": "진행 중", "done": "완료", "blocked": "입력 필요", "ready": "시작 가능"}
 
 
@@ -128,6 +186,8 @@ def status_of(v: dict) -> dict:
         needs.append({"text": research[1], "hard": True})
     if matching[0] == "wait":
         needs.append({"text": matching[1], "hard": False})
+    if v.get("custom_pending"):
+        needs.append({"text": f"추가 에이전트 결과 {v['custom_pending']}개 검수 대기", "hard": False})
     hard = any(x["hard"] for x in needs)
     pl = v.get("pipeline")
     pl_running = bool(pl and pl["state"] == "running")  # "run it all" is under way, also between steps and while a research or matching call is out
@@ -167,6 +227,8 @@ SETTINGS_FIELDS = [
     {"name": "guidance_researcher", "label": "회사 조사 추가 지침 (비우면 없음)", "type": "textarea", "required": False},
     {"name": "guidance_matcher", "label": "매칭표 추가 지침 (비우면 없음)", "type": "textarea", "required": False},
     {"name": "guidance_checker", "label": "문항 간 점검 추가 지침 (비우면 없음)", "type": "textarea", "required": False},
+    {"name": "pipeline_enabled", "label": "전체 시작의 단계 켜기/끄기", "type": "json", "required": False},
+    {"name": "custom_agents", "label": "추가한 에이전트", "type": "json", "required": False},
     {"name": "prompt_writer", "label": "작성자 프롬프트 (라이브러리: 이름 또는 이름@버전, 비우면 내장)", "type": "text", "required": False},
     {"name": "prompt_reviewer", "label": "심사자 프롬프트 (라이브러리: 이름 또는 이름@버전, 비우면 내장)", "type": "text", "required": False},
 ]
@@ -251,6 +313,8 @@ CAREER = Office(
     pipeline_steps=[{"key": "research", "label": "회사 조사", "default": False}, {"key": "matching", "label": "매칭표", "default": True},
                     {"key": "drafting", "label": "문항 작성", "default": True}, {"key": "consistency", "label": "문항 간 점검", "default": True}],
     intake={"prompt": INTAKE_PROMPT, "brief_fields": ["company", "role"], "kind": "answer", "parse_item": parse_limit, "resource_name": "공고 (이미지에서 읽음)"},
+    settings_check=check_settings,
+    custom_decl={"inputs": CUSTOM_INPUTS, "after": CUSTOM_AFTER},
     match_jd_role="brief",
     match_evidence_role="evidence",
     match_answers={"role": "evidence", "name": "추가 정보 (직접 입력)"},  # what I told the system about my own experience: evidence like the rest

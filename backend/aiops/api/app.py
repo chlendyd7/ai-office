@@ -21,7 +21,7 @@ from ..core.convert import DEFAULT_MAX_COST_USD, DEFAULT_MODEL, convert, estimat
 from ..core.extract import ExtractError, analyze, bad_pages, check_length, ok_text, skip_warnings
 from ..core.jobqueue import JobQueue, Worker
 from ..core.library import Library, parse_import
-from ..core import consistency as consistency_mod, intake as intake_mod, matching as matching_mod, pipeline as pipeline_mod, promptmaker as promptmaker_mod
+from ..core import consistency as consistency_mod, customstep as customstep_mod, intake as intake_mod, matching as matching_mod, pipeline as pipeline_mod, promptmaker as promptmaker_mod
 from ..core.pricing import load_prices, read_pricing_file
 from ..core.projects import Projects
 from ..core.research import estimate_max_usd as estimate_research_usd, research
@@ -35,7 +35,7 @@ from ..workflows import REGISTRY
 BACKEND = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).parent / "static"
 PRICING_FILE = BACKEND / "pricing.json"
-INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline", "promptmaker"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
+INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline", "promptmaker", "custom"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
 
 
 class StartReq(BaseModel):
@@ -336,6 +336,10 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
     @app.get("/ops")
     def ops_page():
         return FileResponse(STATIC / "ops.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/agents")
+    def agents_page():
+        return FileResponse(STATIC / "agents.html", headers={"Cache-Control": "no-store"})
 
     @app.get("/prompts")
     def prompts_page():
@@ -737,14 +741,16 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             open_gaps = sum(1 for r in table["requirements"] if r["status"] == "gap" and not answers.get(r["requirement"]))
             if open_gaps:
                 ready = {**ready, "warnings": [*ready["warnings"], f"매칭표에서 근거 없는 요구사항 {open_gaps}개에 아직 답하지 않았습니다 (답하지 않으면 그 내용은 글에 쓰이지 않습니다)"]}
-        notes = [r for r in projects.library.list_resources(project_id) if r["source_type"] == "research"]
+        own = projects.library.list_resources(project_id)
+        custom_pending = sum(1 for r in own if r["source_type"] == "custom" and r["review_status"] != "verified")
+        notes = [r for r in own if r["source_type"] == "research"]
         research = "none" if not notes else "verified" if any(r["review_status"] == "verified" for r in notes) else "unverified"
         answers = [{"id": d["id"], "title": d["title"], "text": d["final_content"] or texts.get(d["id"], "")} for d in ds]
         answers = [a for a in answers if a["text"].strip()]
         consistency = {**creport, "stale": consistency_mod.is_stale(creport["inputs"], consistency_mod.inputs_of(answers))} if creport else None
         pipeline = {**plrun, "active": project_id in pipelines} if plrun else None
         return {"project": p, "deliverables": ds, "resources": rs, "runs": runs, "settings": office.clean_settings(p["settings"]), "readiness": ready,
-                "matching": matching, "research": research, "cost_usd": round(cost, 6), "consistency": consistency, "pipeline": pipeline, "_answers": answers}
+                "matching": matching, "research": research, "cost_usd": round(cost, 6), "consistency": consistency, "pipeline": pipeline, "custom_pending": custom_pending, "_answers": answers}
 
     def project_view(project_id: str) -> dict:
         view = project_facts(project_id)
@@ -993,6 +999,75 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 out.append(d)
         return out
 
+    def effective_steps(office, st: dict) -> list[dict]:
+        """The pipeline's steps in the order they run: the office's steps (switched on/off by the project) with each added agent right after the
+        step it was placed after. -> [{"key", "label", "custom", "default", "agent"?}]. Built-in steps keep their relative order: a cross-check
+        cannot come before the drafts it checks."""
+        on, customs = st.get("pipeline_enabled") or {}, st.get("custom_agents") or []
+        out: list[dict] = []
+
+        def add(after: str):
+            out.extend({"key": f"custom:{a['id']}", "label": a["label"], "custom": True, "default": a["enabled"], "agent": a} for a in customs if a["after"] == after)
+
+        add("start")
+        for d in office.pipeline_steps:
+            out.append({"key": d["key"], "label": d["label"], "custom": False, "default": on.get(d["key"], d["default"])})
+            add(d["key"])
+        return out
+
+    def custom_inputs(pid: str, office, agent: dict) -> list[dict]:
+        """The texts an added agent was given, from the record, only what a person has checked (an unchecked result of another agent, an unchecked
+        research note are NOT given: that gate is the point). -> [{"label", "text"}]"""
+        f = project_facts(pid)
+        attached = [projects.library.get_resource(r["id"]) for r in projects.list_project_resources(pid)]
+        out: list[dict] = []
+        for key in agent["inputs"]:
+            if key == "jd":
+                out += [{"label": f"직무 설명: {r['name']}", "text": r["text"]} for r in attached if r["id"] and any(x["id"] == r["id"] and x["role"] == office.match_jd_role for x in f["resources"])]
+            elif key == "evidence":
+                out += [{"label": f"내 자료: {r['name']}", "text": r["text"]} for r in attached if any(x["id"] == r["id"] and x["role"] == office.match_evidence_role for x in f["resources"])]
+            elif key == "research":
+                out += [{"label": f"회사 조사: {r['name']}", "text": r["text"]} for r in attached if r["source_type"] == "research"]
+            elif key == "matching" and f["matching"]:
+                lines = [f"- [{'근거 있음' if q['status'] == 'covered' else '근거 없음'}] {q['requirement']} (공고: {q['jd_quote']})" for q in f["matching"]["requirements"]]
+                out.append({"label": "매칭표 (모델이 만든 표)", "text": "\n".join(lines)})
+            elif key == "answers" and f["_answers"]:
+                out.append({"label": "지금까지의 답변", "text": "\n\n".join(f"[문항 {i}] {a['title']}\n{a['text']}" for i, a in enumerate(f["_answers"], 1))})
+            elif key == "questions" and f["deliverables"]:
+                out.append({"label": "문항 목록", "text": "\n".join(f"{i}. {d['title']}" for i, d in enumerate(f["deliverables"], 1))})
+            elif key.startswith("custom:"):
+                out += [{"label": f"다른 에이전트의 결과: {r['name']}", "text": r["text"]} for r in attached if r["source_type"] == "custom" and r["meta"].get("custom_id") == key[7:]]
+        return out
+
+    def custom_step_impl(pid: str, office, st: dict, agent: dict) -> dict:
+        free = st["mode"] != "hchat"
+
+        def plan():
+            inputs = custom_inputs(pid, office, agent)
+            if not inputs:
+                return {"will": "skip", "reason": "고른 입력 자료가 아직 없음", "est_usd": 0.0}
+            h = customstep_mod.inputs_hash(agent["guidance"], agent["model"], inputs)
+            for r in projects.library.list_resources(pid):
+                if r["source_type"] == "custom" and projects.library.get_resource(r["id"])["meta"].get("custom_id") == agent["id"] \
+                        and projects.library.get_resource(r["id"])["meta"].get("inputs_hash") == h:
+                    return {"will": "skip", "reason": "같은 입력으로 만든 결과가 이미 있음", "est_usd": 0.0}
+            est = customstep_mod.estimate_max_usd(agent["model"], customstep_mod.build_prompt(agent["guidance"], inputs)[0], eng.prices)
+            return {"will": "run", "reason": "", "est_usd": 0.0 if free else min(est, agent["budget_usd"] * 2)}  # the agent's own budget refuses a call that could exceed it
+
+        def fn(ctx):
+            pl = plan()
+            if pl["will"] == "skip":
+                return {"outcome": "skipped", "note": pl["reason"]}
+            ctx.guard(pl["est_usd"], agent["label"])
+            inputs = custom_inputs(pid, office, agent)
+            out = customstep_mod.run_agent(store=store, llm_factory=eng.llm_factory, prices=eng.prices, agent=agent, inputs=inputs, mode=st["mode"], link={"project_id": pid})
+            projects.add_own_resource(pid, f"{agent['label']} (추가 에이전트)", out["text"], agent["output_role"], source_name=f"custom:{agent['id']}", source_type="custom",
+                                      converted_by="llm", convert_run_id=out["run_id"],
+                                      meta={"intended_role": agent["output_role"], "custom_id": agent["id"], "inputs_hash": out["inputs_hash"], "inputs": [i["label"] for i in inputs]})
+            return {"outcome": "done", "note": "결과 저장됨 — 검수 전이라 아직 아무도 읽지 않습니다"}
+
+        return {"plan": plan, "fn": fn}
+
     def build_steps(pid: str) -> dict[str, dict]:
         """key -> {"plan": what the step would do NOW (from the record), "fn": do it}. Every step skips what is already done, so starting again resumes."""
         p = project_or_404(pid)
@@ -1067,17 +1142,22 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             if pl["will"] == "skip":
                 return {"outcome": "skipped", "note": pl["reason"]}
             ctx.guard(pl["est_usd"], "문항 간 점검")
-            out = clean(consistency_mod.check, store=store, llm_factory=eng.llm_factory, prices=eng.prices, answers=project_facts(pid)["_answers"],
+            out = consistency_mod.check(store=store, llm_factory=eng.llm_factory, prices=eng.prices, answers=project_facts(pid)["_answers"],
                         model=st["model_checker"], mode=st["mode"], link={"project_id": pid}, guidance=st.get("guidance_checker", ""))
             return {"outcome": "done", "note": f"겹치거나 어긋나는 곳 {len(out['issues'])}개"}
 
-        return {"research": {"plan": research_plan, "fn": research_fn}, "matching": {"plan": matching_plan, "fn": matching_fn},
-                "drafting": {"plan": drafting_plan, "fn": drafting_fn}, "consistency": {"plan": consistency_plan, "fn": consistency_fn}}
+        impls = {"research": {"plan": research_plan, "fn": research_fn}, "matching": {"plan": matching_plan, "fn": matching_fn},
+                 "drafting": {"plan": drafting_plan, "fn": drafting_fn}, "consistency": {"plan": consistency_plan, "fn": consistency_fn}}
+        for s in effective_steps(office, st):
+            if s["custom"]:
+                impls[s["key"]] = custom_step_impl(pid, office, st, s["agent"])
+        return impls
 
     def pipeline_plan_for(pid: str, keys: list[str] | None) -> tuple[list[dict], dict]:
         p = project_or_404(pid)
         office = office_or_400(p["office"])
-        declared = {d["key"]: d for d in office.pipeline_steps}
+        eff = effective_steps(office, clean(office.clean_settings, p["settings"]))
+        declared = {d["key"]: {"label": d["label"], "default": d["default"], "custom": d["custom"]} for d in eff}
         if not declared:
             raise HTTPException(400, f"office {office.key!r} has no pipeline")
         unknown = [k for k in keys or [] if k not in declared]
@@ -1085,7 +1165,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             raise HTTPException(400, f"unknown steps: {', '.join(unknown)} (steps: {', '.join(declared)})")
         chosen = [k for k, d in declared.items() if d["default"]] if keys is None else keys
         impls = build_steps(pid)
-        out = [{"key": k, "label": d["label"], "enabled": k in chosen, **(impls[k]["plan"]() if k in chosen else {"will": "off", "reason": "선택 안 함", "est_usd": 0.0})}
+        out = [{"key": k, "label": d["label"], "custom": d["custom"], "enabled": k in chosen, **(impls[k]["plan"]() if k in chosen else {"will": "off", "reason": "선택 안 함", "est_usd": 0.0})}
                for k, d in declared.items()]
         return out, impls
 
