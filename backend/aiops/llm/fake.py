@@ -30,7 +30,13 @@ class FakeLLM:
                    {"url": "https://example.com/fake-source-2", "title": f"{company} 소식 (가짜)", "page_age": ""}]
             return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text), searches=1, queries=[f"{company} 소개"], sources=src,
                              segments=[{"text": f"{company}의 사업 개요 (가짜 조사).", "cites": [src[0]["url"]]}, {"text": "추가로 확인되지 않은 내용도 있다.", "cites": []}])
-        if purpose == "write":
+        if purpose == "match":  # the first three lines of the job description become requirements; only the first one finds support in the material
+            lines = [" ".join(l.split()) for l in meta.get("jd", "").splitlines() if l.strip()][:3]
+            first = " ".join(next(iter(meta.get("evidence") or [{"text": ""}]))["text"].split())[:30]
+            reqs = [{"requirement": f"요구 {i + 1}: {l[:30]}", "jd_quote": l, "gap": "" if i == 0 else f"{l[:20]} 관련 경험을 알려 주세요",
+                     "evidence": [{"res": 1, "quote": first}] if i == 0 and first else []} for i, l in enumerate(lines)]
+            text = json.dumps({"requirements": reqs}, ensure_ascii=False)
+        elif purpose == "write":
             text = self._write(meta)
         elif purpose == "review":
             text = self._review(meta)

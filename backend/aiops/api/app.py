@@ -21,6 +21,7 @@ from ..core.convert import DEFAULT_MAX_COST_USD, DEFAULT_MODEL, convert, estimat
 from ..core.extract import ExtractError, analyze, bad_pages, check_length, ok_text, skip_warnings
 from ..core.jobqueue import JobQueue, Worker
 from ..core.library import Library, parse_import
+from ..core import matching as matching_mod
 from ..core.pricing import load_prices, read_pricing_file
 from ..core.projects import Projects
 from ..core.research import estimate_max_usd as estimate_research_usd, research
@@ -34,7 +35,7 @@ from ..workflows import REGISTRY
 BACKEND = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).parent / "static"
 PRICING_FILE = BACKEND / "pricing.json"
-INTERNAL_WORKFLOWS = {"convert", "research"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
+INTERNAL_WORKFLOWS = {"convert", "research", "match"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
 
 
 class StartReq(BaseModel):
@@ -111,6 +112,10 @@ class ProjectUpdateReq(BaseModel):
 
 class ResearchReq(BaseModel):
     confirm_real: bool = False  # web search on the real gateway costs money: it must be asked for on purpose
+
+
+class AnswersReq(BaseModel):
+    answers: dict[str, str]  # requirement -> what the applicant says about it (empty = no answer)
 
 
 class DraftReq(BaseModel):
@@ -615,16 +620,35 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         ds, rs = projects.list_deliverables(project_id), projects.list_project_resources(project_id)
         office = office_or_400(p["office"])
         runs: dict[str, list[dict]] = {}
+        table = None
         for rid in store.runs_with("project_id", project_id):  # newest first
             ev = store.read(rid)
+            table = table or matching_mod.matching_of(ev)  # the newest successful match is the project's current table
             sm = summarize(ev)
             last = sm["scores"][-1] if sm["scores"] else None
             runs.setdefault(ev[0].get("deliverable_id", ""), []).append({
                 "run_id": rid, "status": sm["status"], "stop_reason": sm["stop_reason"], "rounds": sm["rounds"], "cost_usd": sm["totals"]["cost_usd"],
                 "score": last["total"] if last else None, "blocked_by": last["blocked_by"] if last else [], "error": sm["error"]})
         # the office says what is still missing; `status` is "draft" until the whole pipeline can run (derived from run records later)
+        ready = office.check_project(p["brief"], ds, rs)
+        matching = None
+        if table and office.match_jd_role:
+            answers = matching_mod.answers_of(projects, project_id)
+            jd_rs, ev_rs = match_material(p, office)
+            matching = {**table, "stale": matching_mod.is_stale(table["inputs"], matching_mod.inputs_of(jd_rs + ev_rs)), "answers": answers}
+            open_gaps = sum(1 for r in table["requirements"] if r["status"] == "gap" and not answers.get(r["requirement"]))
+            if open_gaps:
+                ready = {**ready, "warnings": [*ready["warnings"], f"매칭표에서 근거 없는 요구사항 {open_gaps}개에 아직 답하지 않았습니다 (답하지 않으면 그 내용은 글에 쓰이지 않습니다)"]}
         return {"project": p, "deliverables": ds, "resources": rs, "status": "draft", "runs": runs,
-                "settings": office.clean_settings(p["settings"]), "readiness": office.check_project(p["brief"], ds, rs)}
+                "settings": office.clean_settings(p["settings"]), "readiness": ready, "matching": matching}
+
+    def match_material(p: dict, office) -> tuple[list[dict], list[dict]]:
+        """The texts matching works from: what the project's job description says, and the applicant's own material (not the answers
+        the applicant gave to the gaps: those are about the table, not material to be matched against it)."""
+        rs = projects.list_project_resources(p["id"])
+        full = lambda rows: [projects.library.get_resource(r["id"]) for r in rows]
+        return (full([r for r in rs if r["role"] == office.match_jd_role]),
+                full([r for r in rs if r["role"] == office.match_evidence_role and r["source_type"] != "answers"]))
 
     def clean(fn, *args, **kwargs):
         try:
@@ -753,6 +777,35 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                                         converted_by="llm", convert_run_id=out["run_id"], meta={**out["meta"], "intended_role": office.research_role})
         return {"resource_id": rid, "run_id": out["run_id"], "warnings": out["warnings"], "cost_usd": out["cost_usd"], "searches": out["searches"],
                 "sources": len(out["meta"]["sources"]), "cited_sources": sum(1 for s in out["meta"]["sources"] if s["cited"]), "uncited_share": out["meta"]["uncited_share"]}
+
+    @app.post("/api/projects/{project_id}/matching")
+    def project_matching(project_id: str, req: ResearchReq):
+        """Match what the job description asks for against the applicant's verified material. The table is for a human to read; the
+        code has checked that every quotation in it is really in the texts (see core/matching.py)."""
+        p = project_or_404(project_id)
+        office = office_or_400(p["office"])
+        if not office.match_jd_role:
+            raise HTTPException(400, f"office {office.key!r} does not match")
+        jd_rs, ev_rs = match_material(p, office)
+        clean(projects.library.require_verified, [r["id"] for r in jd_rs + ev_rs])
+        st = clean(office.clean_settings, p["settings"])
+        if st["mode"] == "hchat" and not req.confirm_real:
+            worst = matching_mod.estimate_max_usd(st["model_matcher"], matching_mod.prepare(matching_mod.jd_text(jd_rs), ev_rs)["prompt"], eng.prices)
+            raise HTTPException(400, f"실제 LLM 호출은 비용이 듭니다 (모델 {st['model_matcher']}, 최악 약 ${worst}, 예산 ${st['matching_budget_usd']}). confirm_real=true 로 확인해 주세요")
+        out = clean(matching_mod.match, store=store, llm_factory=eng.llm_factory, prices=eng.prices, jd_resources=jd_rs, evidence=ev_rs,
+                    model=st["model_matcher"], mode=st["mode"], budget_usd=st["matching_budget_usd"], link={"project_id": project_id})
+        return {"run_id": out["run_id"], "requirements": len(out["requirements"]), "gaps": sum(1 for r in out["requirements"] if r["status"] == "gap"),
+                "warnings": out["warnings"], "cost_usd": out["cost_usd"]}
+
+    @app.put("/api/projects/{project_id}/matching/answers")
+    def project_matching_answers(project_id: str, req: AnswersReq):
+        """What the applicant says about the gaps. Stored as the project's own verified resource, so it is evidence for the writing."""
+        p = project_or_404(project_id)
+        office = office_or_400(p["office"])
+        if not office.match_jd_role:
+            raise HTTPException(400, f"office {office.key!r} does not match")
+        clean(matching_mod.save_answers, projects, project_id, req.answers, **{"role": office.match_answers["role"], "name": office.match_answers["name"]})
+        return project_view(project_id)
 
     @app.post("/api/projects/{project_id}/resources")
     def project_attach(project_id: str, req: AttachReq):

@@ -30,6 +30,9 @@ class Office:
     build_input: Callable[[dict, dict, dict], dict] | None = None  # (project, deliverable, snapshot) -> the workflow input of one run
     research_subject: Callable[[dict], dict] | None = None  # project -> {"company", "role"} to research; None = this office does not research
     research_role: str = ""  # the role a finished research gets when it joins the project
+    match_jd_role: str = ""  # matching: resources of this role say what is asked for ('' = this office does not match)
+    match_evidence_role: str = ""  # ... resources of this role are the applicant's own material
+    match_answers: dict = field(default_factory=dict)  # ... what the human's answers to the gaps are stored as: {"role", "name"}
 
     def clean_brief(self, raw: dict) -> dict:
         return clean_fields(self.brief_fields, raw)

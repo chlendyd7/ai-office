@@ -47,6 +47,7 @@ button.sm{padding:2px 9px;font-size:12px}
 .pend{border:1px solid var(--warn);border-radius:8px;padding:8px 10px;margin:8px 0;font-size:12px;background:var(--panel2)}
 .pend button{margin:4px 6px 0 0}
 .empty{color:var(--muted);padding:40px 10px;text-align:center}
+.mrow{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:8px}.mrow.gap{border-color:var(--warn)}.mrow .ev{font-size:12px;margin-top:3px}
 .final{border:1px solid var(--ok);border-radius:8px;padding:8px 10px;margin-top:8px}.ftext{white-space:pre-wrap;margin-top:4px}
 .unv{border:1px solid var(--warn);border-radius:8px;padding:8px 10px;margin:6px 0;font-size:12px;background:var(--panel2)}
 .modal{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.55);display:flex;align-items:flex-start;justify-content:center;padding:3vh 12px}
@@ -179,12 +180,36 @@ function render() {
       ${renderOwn(labels)}
     </div>
 
+    ${o.agents.some(a => a.key === 'matcher') ? matchingHtml() : ''}
+
     <div class="card" id="dels"><h3>${esc(kinds.length === 1 ? kind[1].label : '산출물')} (${view.deliverables.length})</h3>
       ${view.deliverables.map((d, i) => renderDeliverable(d, i, o)).join('') || '<div class="muted">아직 없습니다</div>'}
       <div style="margin-top:10px">${kinds.length > 1 ? `<select id="d-kind">${kinds.map(([k, v]) => `<option value="${esc(k)}">${esc(v.label)}</option>`).join('')}</select>` : ''}
         <label>새 ${esc(kind[1].label)} 원문</label><textarea id="d-new" placeholder="예: 지원동기를 서술하시오 (800자 이내)"></textarea>
         <p style="margin:6px 0 0"><button data-act="d-add">추가</button></p></div></div>`;
   renderPending();
+}
+function matchingHtml() {  // what the job asks for against my material; the gaps ask me, and what I answer becomes evidence
+  const m = view.matching, st = view.settings;
+  const head = `<h3>매칭표 — 공고가 요구하는 것 ↔ 내 자료</h3>
+    <p style="margin:0 0 6px"><button class="ghost" data-act="match">🧭 ${m ? '다시 분석' : '매칭표 만들기'}</button>
+    <span class="muted" style="font-size:12px">직무 설명의 요구사항마다 내 자료에서 근거 구절을 찾습니다 · 모델 ${esc(st.model_matcher)} · 예산 $${st.matching_budget_usd} 이내 · 직무 설명과 근거 자료가 필요합니다</span></p>`;
+  if (!m) return `<div class="card" id="matching">${head}<div class="muted">아직 분석하지 않았습니다. 근거가 없는 요구사항은 여기서 직접 답하면 글을 쓸 때 근거로 쓰입니다.</div></div>`;
+  const open = m.requirements.filter(r => r.status === 'gap' && !(m.answers[r.requirement] || '').trim()).length;
+  const rows = m.requirements.map(r => {
+    const ans = m.answers[r.requirement] || '', ask = r.status === 'gap' || r.ask || ans;
+    return `<div class="mrow ${r.status}"><div class="mhd"><span class="tag ${r.status === 'covered' ? 'ok' : 'warn'}">${r.status === 'covered' ? '근거 있음' : ans.trim() ? '직접 답함' : '근거 없음'}</span> <b>${esc(r.requirement)}</b></div>
+      <div class="muted" style="font-size:12px">공고: “${esc(r.jd_quote)}”</div>
+      ${r.evidence.map(e => `<div class="ev">내 자료 <span class="muted">(${esc(e.res_name)})</span>: “${esc(e.quote)}”</div>`).join('')}
+      ${ask ? `<div class="muted" style="font-size:12px;margin-top:4px">${esc(r.ask || '보충할 내용이 있으면 적으세요')}</div><textarea data-req="${esc(r.requirement)}" placeholder="경험·역할·수치를 사실대로 적으세요 (적은 내용만 글에 쓰입니다)">${esc(ans)}</textarea>` : ''}</div>`;
+  }).join('');
+  const dr = m.dropped || {};
+  return `<div class="card" id="matching">${head}
+    ${m.stale ? '<div class="rd warn"><b>자료가 바뀌었습니다</b> — 이 표는 바뀌기 전 자료로 만든 것입니다. 다시 분석하세요 (적어 둔 답은 남아 있습니다).</div>' : ''}
+    ${m.warnings.length ? `<div class="rd warn"><ul>${m.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
+    <div class="unv">표는 모델이 만들었고, <b>코드는 인용한 구절이 공고·내 자료 원문에 정말 있는지만</b> 확인했습니다. 그 구절이 요구사항을 실제로 뒷받침하는지는 직접 읽고 판단하세요. 근거 있음 ${m.requirements.length - m.requirements.filter(r => r.status === 'gap').length}개 · 근거 없음 ${m.requirements.filter(r => r.status === 'gap').length}개${open ? ` (답하지 않은 것 ${open}개)` : ''}.</div>
+    ${rows}
+    <p style="margin:8px 0 0"><button data-act="save-answers">답변 저장</button> <span class="muted" style="font-size:12px">저장하면 이 프로젝트의 근거 자료 “추가 정보 (직접 입력)”으로 붙어 다음 초안부터 쓰입니다.</span></p></div>`;
 }
 function libSelectHtml(o, labels, attachedIds) {
   return `<h3 style="margin-top:14px">내 라이브러리에서 고르기 <span class="muted" style="text-transform:none">(검수 완료된 자료만)</span>
@@ -290,6 +315,19 @@ $('#detail').addEventListener('click', async e => {
       render(); await loadList();
       say(`조사 완료: 검색 ${r.searches}회 · 출처 ${r.sources}개(인용된 것 ${r.cited_sources}개) · $${r.cost_usd.toFixed(4)}${r.warnings.length ? ' ⚠ ' + r.warnings.join(' / ') : ''} — 아래 "전용 자료 관리"에서 읽고 검수하세요`);
       return;
+    }
+    if (act === 'match') {
+      const st = view.settings;
+      if (st.mode === 'hchat' && !confirm('실제 게이트웨이로 호출합니다 (과금). 모델 ' + st.model_matcher + ' · 예산 최대 $' + st.matching_budget_usd + ' . 시작할까요?')) return;
+      say('매칭표를 만드는 중입니다… (수 초~수십 초)');
+      const r = await call('POST', `/api/projects/${pid}/matching`, {confirm_real: st.mode === 'hchat'});
+      await apply(call('GET', '/api/projects/' + pid));
+      say(`분석 완료: 요구사항 ${r.requirements}개 중 근거 없음 ${r.gaps}개 · $${r.cost_usd.toFixed(4)}${r.warnings.length ? ' ⚠ ' + r.warnings.join(' / ') : ''}`);
+      return;
+    }
+    if (act === 'save-answers') {
+      const answers = {}; document.querySelectorAll('#matching textarea[data-req]').forEach(t => { answers[t.dataset.req] = t.value; });
+      return apply(call('PUT', `/api/projects/${pid}/matching/answers`, {answers}));
     }
     if (act === 'save-settings') return apply(call('PUT', '/api/projects/' + pid, {settings: readFields($('#settings'))}));
     if (act === 'd-draft') {
