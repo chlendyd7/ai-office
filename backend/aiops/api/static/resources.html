@@ -21,7 +21,7 @@ textarea{resize:vertical;min-height:70px}
 button{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:6px 14px;cursor:pointer;font-weight:600}
 button.ghost{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
 button.ok{background:var(--ok)}button.sm{padding:3px 10px;font-size:12px}
-.muted{color:var(--muted)}.err{color:var(--bad)}
+.muted{color:var(--muted)}.err{color:var(--bad)}.okmsg{color:var(--ok);font-weight:600}
 .tag{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:0 8px;font-size:11px;color:var(--muted);margin-left:4px}
 .tag.warn{border-color:var(--warn);color:var(--warn)}.tag.ok{border-color:var(--ok);color:var(--ok)}
 .it{padding:7px 8px;border-radius:6px;cursor:pointer;border:1px solid transparent}
@@ -57,7 +57,7 @@ button.ok{background:var(--ok)}button.sm{padding:3px 10px;font-size:12px}
         <div class="muted" style="font-size:12px;margin-bottom:4px">글자를 읽고 틀린 곳을 고치세요. <b>이 글자가 자소서의 근거로 쓰입니다.</b></div>
         <label>이름</label><input id="e-name">
         <label>내용 <span id="e-info" class="muted"></span></label><textarea id="e-text" style="min-height:300px;font:12px/1.55 ui-monospace,Consolas,monospace"></textarea>
-        <p style="margin:8px 0 0"><button id="e-save" type="button">저장</button> <button class="ghost" id="e-del" type="button">삭제</button></p>
+        <p style="margin:8px 0 0"><button id="e-save" type="button">저장</button> <button class="ghost" id="e-del" type="button">삭제</button> <span id="e-msg" style="font-size:13px"></span></p>
       </div>
       <div id="err" class="err" style="font-size:12px;margin-top:4px"></div>
     </div>
@@ -102,7 +102,7 @@ async function show() {
 }
 const info = () => { const n = $('#e-text').value.trim().length; $('#e-info').textContent = `(${fmt(n)}자 · 호출마다 입력에 들어가면 ≈${fmt(tokens(n))} 토큰씩 비용이 붙음)`; };
 $('#e-text').addEventListener('input', info);
-$('#list').onclick = e => { const el = e.target.closest('.it'); if (el) { rsId = el.dataset.id; showErr(); load(rsId); } };
+$('#list').onclick = e => { const el = e.target.closest('.it'); if (el) { rsId = el.dataset.id; showErr(); $('#e-msg').textContent = ''; load(rsId); } };
 
 /* ---- upload: a file is read for free where it has text; otherwise the user is asked before a model is used ---- */
 const b64 = f => new Promise((ok, no) => { const rd = new FileReader(); rd.onload = () => ok(String(rd.result).split(',')[1]); rd.onerror = () => no(rd.error); rd.readAsDataURL(f); });
@@ -152,8 +152,10 @@ $('#p-add').onclick = async () => {
   } catch (e) { $('#p-err').textContent = e.message; }
 };
 $('#e-save').onclick = async () => {
-  try { await call('PUT', '/api/library/resources/' + rsId, {name: $('#e-name').value, text: $('#e-text').value}); showErr(); $('#msg').textContent = '저장됨'; await load(rsId); }
-  catch (e) { showErr(e); }
+  try {
+    await call('PUT', '/api/library/resources/' + rsId, {name: $('#e-name').value, text: $('#e-text').value}); showErr(); await load(rsId);
+    $('#e-msg').className = 'okmsg';$('#e-msg').textContent = `✓ 저장했습니다 (${new Date().toLocaleTimeString('ko-KR', {hour: '2-digit', minute: '2-digit', second: '2-digit'})})`;  // next to the button, with the time
+  } catch (e) { showErr(e); $('#e-msg').textContent = ''; }
 };
 $('#e-del').onclick = async () => {
   const r = resources.find(x => x.id === rsId);

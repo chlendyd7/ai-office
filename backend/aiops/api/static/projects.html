@@ -27,7 +27,7 @@ button{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:6p
 button.ghost{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
 button.bad{background:var(--bad)}button.ok{background:var(--ok)}button.warn{background:var(--warn);color:#14121a}button:disabled{opacity:.5;cursor:default}
 button.sm{padding:2px 9px;font-size:12px}
-.muted{color:var(--muted)}.err{color:var(--bad)}
+.muted{color:var(--muted)}.err{color:var(--bad)}.okmsg{color:var(--ok);font-weight:600}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .pj{padding:7px 9px;border-radius:6px;cursor:pointer;border:1px solid transparent}
 .pj:hover{background:var(--panel2)}.pj.sel{border-color:var(--accent);background:var(--panel2)}
@@ -101,7 +101,8 @@ async function refreshPromptSelects() {  // after the prompt maker popup closes:
   document.querySelectorAll('#settings select[data-f^=prompt_]').forEach(sel => { const v = sel.value; sel.innerHTML = promptOptions(sel.dataset.f.slice(7), v); sel.value = v; });
 }
 function fieldHtml(f, v, pre) {
-  const id = `${pre}-${f.name}`, lab = `<label for="${id}">${esc(f.label)}${f.required ? ' *' : ''}</label>`;
+  const range = f.type === 'decimal' && f.min !== undefined && f.max !== undefined ? ` <span class="muted">(${f.min} ~ ${f.max})</span>` : '';  // the limits a save is checked against
+  const id = `${pre}-${f.name}`, lab = `<label for="${id}">${esc(f.label)}${range}${f.required ? ' *' : ''}</label>`;
   v = v ?? f.default ?? '';
   if (f.type === 'bool') return `<label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="${id}" data-f="${esc(f.name)}" data-bool style="width:auto" ${v ? 'checked' : ''}> ${esc(f.label)}</label>`;
   if (f.name.startsWith('prompt_')) return lab + `<select id="${id}" data-f="${esc(f.name)}">${promptOptions(f.name.slice(7), v)}</select>`;  // a library prompt for this agent
@@ -226,9 +227,9 @@ function render() {
 
     <div class="card" id="settings"><h3>에이전트 · 실행 설정</h3>
       <div class="muted" style="font-size:12px">일하는 에이전트: ${o.agents.map(a => esc(a.label)).join(', ')}. 문항 하나를 쓸 때마다 적용됩니다. <b>기본은 무료 가짜 LLM</b>이고, 실제 게이트웨이는 아래에서 직접 고릅니다.</div>
-      <div class="row">${o.run_settings_fields.filter(f => f.type !== 'bool').map(f => `<div>${fieldHtml(f, view.settings[f.name], 's')}</div>`).join('')}</div>
+      <div class="row">${o.run_settings_fields.filter(f => f.type !== 'bool' && f.type !== 'json').map(f => `<div>${fieldHtml(f, view.settings[f.name], 's')}</div>`).join('')}</div>
       ${o.run_settings_fields.filter(f => f.type === 'bool').map(f => fieldHtml(f, view.settings[f.name], 's')).join('')}
-      <p style="margin:8px 0 0"><button data-act="save-settings">설정 저장</button> <button class="ghost" type="button" data-act="open-prompts">📝 프롬프트 작가 — 작성자·심사자 프롬프트를 LLM으로 만들기</button> <button class="ghost" type="button" data-act="open-agents">🧩 에이전트 추가·순서</button></p></div>
+      <p style="margin:8px 0 0"><button data-act="save-settings">설정 저장</button> <span id="st-msg" style="font-size:13px"></span> <button class="ghost" type="button" data-act="open-prompts">📝 프롬프트 작가 — 작성자·심사자 프롬프트를 LLM으로 만들기</button> <button class="ghost" type="button" data-act="open-agents">🧩 에이전트 추가·순서</button></p></div>
 
     <div class="card"><h3>자료 — 이 프로젝트가 쓰는 것</h3>
       ${view.resources.length ? view.resources.map(r => `<div class="res"><span class="nm"><b>${esc(r.name)}</b> <span class="tag">${esc(labels[r.role] ?? r.role)}</span>
@@ -472,7 +473,14 @@ $('#detail').addEventListener('click', async e => {
       const answers = {}; document.querySelectorAll('#matching textarea[data-req]').forEach(t => { answers[t.dataset.req] = t.value; });
       return apply(call('PUT', `/api/projects/${pid}/matching/answers`, {answers}));
     }
-    if (act === 'save-settings') return apply(call('PUT', '/api/projects/' + pid, {settings: readFields($('#settings'))}));
+    if (act === 'save-settings') {  // the result is shown next to the button: a saved page looks the same as an unsaved one otherwise
+      const msg = $('#st-msg'); msg.className = 'muted'; msg.textContent = '저장 중…';
+      try {
+        view = await call('PUT', '/api/projects/' + pid, {settings: readFields($('#settings'))}); say(''); await refreshAux(); render(); await loadList();
+        const ok = $('#st-msg'); ok.className = 'okmsg'; ok.textContent = '✓ 저장했습니다';  // render() made a new element
+      } catch (err) { msg.className = 'err'; msg.textContent = '저장하지 못했습니다: ' + err.message; }
+      return;
+    }
     if (act === 'd-draft') {
       const st = view.settings;
       if (st.mode === 'hchat' && !confirm('실제 게이트웨이로 호출합니다 (과금). 문항 하나 예산 최대 $' + st.budget_usd + ' · 모델: 작성 ' + st.model_writer + ' / 심사 ' + st.model_reviewer + ' . 시작할까요?')) return;
