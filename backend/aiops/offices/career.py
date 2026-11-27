@@ -74,9 +74,9 @@ def parse_limit(title: str, limit_text: str) -> dict:
 CUSTOM_INPUTS = [{"key": "jd", "label": "직무 설명"}, {"key": "evidence", "label": "내 근거 자료 (추가 정보 답변 포함)"},
                  {"key": "research", "label": "회사 조사 글 (검수한 것만)"}, {"key": "matching", "label": "매칭표 (모델이 만든 표)"},
                  {"key": "answers", "label": "지금까지의 답변 (최종본, 없으면 최신 초안)"}, {"key": "questions", "label": "문항 목록"}]
-CUSTOM_AFTER = [{"key": "start", "label": "맨 처음"}, {"key": "research", "label": "회사 조사 뒤"}, {"key": "matching", "label": "매칭표 뒤"},
+CUSTOM_AFTER = [{"key": "start", "label": "맨 처음"}, {"key": "company", "label": "기업 분석(공시) 뒤"}, {"key": "research", "label": "회사 조사 뒤"}, {"key": "matching", "label": "매칭표 뒤"},
                 {"key": "drafting", "label": "문항 작성 뒤"}, {"key": "consistency", "label": "문항 간 점검 뒤"}]
-BUILTIN_STEPS = ("research", "matching", "drafting", "consistency")
+BUILTIN_STEPS = ("company", "research", "matching", "drafting", "consistency")
 MAX_CUSTOM = 8
 
 
@@ -320,7 +320,7 @@ CAREER = Office(
     research_subject=lambda project: {"company": project["brief"].get("company", ""), "role": project["brief"].get("role", "")},
     research_role="reference",  # background about the company, not the applicant's own facts nor the job description
     status_of=status_of,
-    pipeline_steps=[{"key": "research", "label": "회사 조사", "default": False}, {"key": "matching", "label": "매칭표", "default": True},
+    pipeline_steps=[{"key": "company", "label": "기업 분석 (공시)", "default": True}, {"key": "research", "label": "회사 조사 (웹 검색)", "default": False}, {"key": "matching", "label": "매칭표", "default": True},
                     {"key": "drafting", "label": "문항 작성", "default": True}, {"key": "consistency", "label": "문항 간 점검", "default": True}],
     intake={"prompt": INTAKE_PROMPT, "brief_fields": ["company", "role"], "kind": "answer", "parse_item": parse_limit, "resource_name": "공고 (이미지에서 읽음)"},
     settings_check=check_settings,

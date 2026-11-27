@@ -7,6 +7,7 @@ import json
 import os
 import threading
 import time
+from datetime import date
 from pathlib import Path, PurePath
 from typing import Literal
 
@@ -21,7 +22,7 @@ from ..core.convert import DEFAULT_MAX_COST_USD, DEFAULT_MODEL, convert, estimat
 from ..core.extract import ExtractError, analyze, bad_pages, check_length, ok_text, skip_warnings
 from ..core.jobqueue import JobQueue, Worker
 from ..core.library import Library, parse_import
-from ..core import consistency as consistency_mod, customstep as customstep_mod, intake as intake_mod, matching as matching_mod, pipeline as pipeline_mod, promptmaker as promptmaker_mod
+from ..core import consistency as consistency_mod, customstep as customstep_mod, dart as dart_mod, intake as intake_mod, matching as matching_mod, pipeline as pipeline_mod, promptmaker as promptmaker_mod
 from ..core.pricing import load_prices, read_pricing_file
 from ..core.projects import Projects
 from ..core.research import estimate_max_usd as estimate_research_usd, research
@@ -112,6 +113,10 @@ class ProjectUpdateReq(BaseModel):
 
 class ResearchReq(BaseModel):
     confirm_real: bool = False  # web search on the real gateway costs money: it must be asked for on purpose
+
+
+class CompanyReq(BaseModel):
+    corp_code: str = ""  # a person's choice among several companies with the same name
 
 
 class IntakeImage(BaseModel):
@@ -238,8 +243,10 @@ class ControlReq(BaseModel):
 
 
 def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = None,
-               start_worker: bool = False, worker_interval: float = 0.5) -> FastAPI:
+               start_worker: bool = False, worker_interval: float = 0.5, dart_factory=None) -> FastAPI:
+    """`dart_factory`: () -> dart.Dart. The default reads DART_API_KEY from the environment when asked (tests and browser checks pass a fake one)."""
     eng = engine or Engine(RunStore(data_dir), REGISTRY, prices=load_prices(PRICING_FILE))
+    make_dart = dart_factory or (lambda: dart_mod.Dart(os.environ.get("DART_API_KEY", "")))
     store = eng.store
     eng.recover_interrupted()  # runs left "running" by a previous process would block the Office and the queue forever
     queue = JobQueue(store.db)  # run record and queue share one database file
@@ -745,12 +752,15 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         custom_pending = sum(1 for r in own if r["source_type"] == "custom" and r["review_status"] != "verified")
         notes = [r for r in own if r["source_type"] == "research"]
         research = "none" if not notes else "verified" if any(r["review_status"] == "verified" for r in notes) else "unverified"
+        dart_rs = [r for r in own if r["source_type"] == "dart"]
+        company = {"state": "done", "resource_id": dart_rs[0]["id"], **{k: v for k, v in projects.library.get_resource(dart_rs[0]["id"])["meta"].items() if k in ("corp_code", "corp_name", "queried", "sections")}} \
+            if dart_rs else {"state": "none"}
         answers = [{"id": d["id"], "title": d["title"], "text": d["final_content"] or texts.get(d["id"], "")} for d in ds]
         answers = [a for a in answers if a["text"].strip()]
         consistency = {**creport, "stale": consistency_mod.is_stale(creport["inputs"], consistency_mod.inputs_of(answers))} if creport else None
         pipeline = {**plrun, "active": project_id in pipelines} if plrun else None
         return {"project": p, "deliverables": ds, "resources": rs, "runs": runs, "settings": office.clean_settings(p["settings"]), "readiness": ready,
-                "matching": matching, "research": research, "cost_usd": round(cost, 6), "consistency": consistency, "pipeline": pipeline, "custom_pending": custom_pending, "_answers": answers}
+                "matching": matching, "research": research, "company": company, "cost_usd": round(cost, 6), "consistency": consistency, "pipeline": pipeline, "custom_pending": custom_pending, "_answers": answers}
 
     def project_view(project_id: str) -> dict:
         view = project_facts(project_id)
@@ -950,6 +960,39 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         return {"resource_id": rid, "run_id": out["run_id"], "warnings": out["warnings"], "cost_usd": out["cost_usd"], "searches": out["searches"],
                 "sources": len(out["meta"]["sources"]), "cited_sources": sum(1 for s in out["meta"]["sources"] if s["cited"]), "uncited_share": out["meta"]["uncited_share"]}
 
+    def dart_ready() -> bool:
+        try:
+            make_dart()
+            return True
+        except dart_mod.DartError:
+            return False
+
+    @app.post("/api/projects/{project_id}/company")
+    def project_company(project_id: str, req: CompanyReq):
+        """The company's disclosed facts from OpenDART, written by code (no model, no cost). One match by name is used; several are returned for a
+        person to choose (send `corp_code` again); none is reported. A found company becomes the project's own resource, checked by construction
+        (it is the API's answer, not a model's), and joins the project as background. Asking again replaces it."""
+        p = project_or_404(project_id)
+        office = office_or_400(p["office"])
+        if not office.research_subject:
+            raise HTTPException(400, f"office {office.key!r} does not research")
+        name = (office.research_subject(p).get("company") or "").strip()
+        if not name and not req.corp_code:
+            raise HTTPException(400, "회사 이름이 비어 있습니다")
+        try:
+            out = dart_mod.analyze(name, dart=make_dart(), cache_path=Path(data_dir) / "dart_corp_codes.json", today=date.today(), corp_code=req.corp_code.strip())
+        except dart_mod.DartError as e:
+            raise HTTPException(400 if "DART_API_KEY" in str(e) else 502, str(e))
+        if out["status"] != "found":
+            return {"status": out["status"], "candidates": out["candidates"]}
+        old = [r for r in projects.list_project_resources(project_id) if r["source_type"] == "dart" and r["owner_project_id"] == project_id]
+        rid = projects.add_own_resource(project_id, f"기업 공시 정보 — {out['meta']['corp_name']}", out["text"], office.research_role, source_name="opendart", source_type="dart",
+                                        meta={**out["meta"], "intended_role": office.research_role})
+        for r in old:  # the new one is made first, then the old one goes (a failure in between never leaves the project without)
+            projects.detach_resource(project_id, r["id"])
+            projects.library.delete_resource(r["id"])
+        return {"status": "found", "resource_id": rid, "name": out["meta"]["corp_name"], "sections": out["meta"]["sections"], "candidates": out["candidates"]}
+
     @app.post("/api/projects/{project_id}/matching")
     def project_matching(project_id: str, req: ResearchReq):
         """Match what the job description asks for against the applicant's verified material. The table is for a human to read; the
@@ -1077,6 +1120,30 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         free = st["mode"] != "hchat"
         usd = lambda x: 0.0 if free else x
 
+        def company_plan():
+            if project_facts(pid)["company"]["state"] == "done":
+                return {"will": "skip", "reason": "공시 정보가 이미 있음", "est_usd": 0.0}
+            if not (office.research_subject(p).get("company") or "").strip():
+                return {"will": "skip", "reason": "회사 이름이 비어 있음", "est_usd": 0.0}
+            if not dart_ready():
+                return {"will": "skip", "reason": "DART 인증키가 없음 (backend/.env 의 DART_API_KEY)", "est_usd": 0.0}
+            return {"will": "run", "reason": "", "est_usd": 0.0}  # free: the API costs nothing and no model is used
+
+        def company_fn(ctx):
+            pl = company_plan()
+            if pl["will"] == "skip":
+                return {"outcome": "skipped", "note": pl["reason"]}
+            try:
+                out = project_company(pid, CompanyReq())
+            except HTTPException as e:  # a company that cannot be found, an unreachable DART: this step is a help, not a gate
+                return {"outcome": "skipped", "note": str(e.detail)}
+            if out["status"] == "found":
+                got = [k for k, v in (("공시", out["sections"]["disclosures"]), ("직원", out["sections"]["employees"]), ("재무", out["sections"]["financials"])) if v]
+                return {"outcome": "done", "note": f"{out['name']} — " + (", ".join(got) if got else "기본 정보만")}
+            if out["status"] == "ambiguous":
+                return {"outcome": "skipped", "note": f"같은 이름의 회사가 {len(out['candidates'])}곳 — 프로젝트 화면의 '기업 분석'에서 골라 주세요"}
+            return {"outcome": "skipped", "note": "DART에서 이 회사 이름을 찾지 못함"}
+
         def research_plan():
             if project_facts(pid)["research"] != "none":
                 return {"will": "skip", "reason": "조사 글이 이미 있음", "est_usd": 0.0}
@@ -1147,7 +1214,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                         model=st["model_checker"], mode=st["mode"], link={"project_id": pid}, guidance=st.get("guidance_checker", ""))
             return {"outcome": "done", "note": f"겹치거나 어긋나는 곳 {len(out['issues'])}개"}
 
-        impls = {"research": {"plan": research_plan, "fn": research_fn}, "matching": {"plan": matching_plan, "fn": matching_fn},
+        impls = {"company": {"plan": company_plan, "fn": company_fn}, "research": {"plan": research_plan, "fn": research_fn}, "matching": {"plan": matching_plan, "fn": matching_fn},
                  "drafting": {"plan": drafting_plan, "fn": drafting_fn}, "consistency": {"plan": consistency_plan, "fn": consistency_fn}}
         for s in effective_steps(office, st):
             if s["custom"]:
