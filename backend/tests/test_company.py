@@ -1,5 +1,6 @@
 """The company-analysis step and endpoint: DART facts become the project's background material, never a failure when they cannot be had."""
 import time
+from pathlib import Path
 
 import httpx
 from fastapi.testclient import TestClient
@@ -147,3 +148,34 @@ def test_a_company_without_a_business_report_still_gets_its_basic_facts(tmp_path
     assert r["status"] == "found" and r["sections"] == {"company": True, "disclosures": True, "employees": False, "financials": False}
     text = c.get(f"/api/library/resources/{dart_resources(c, pid)[0]['id']}").json()["text"]
     assert "조회되지 않은 것: 직원 현황, 재무 요약" in text and "대표자: 조의제" in text and corp_zip() and COMPANY["corp_name"] in text
+
+
+def test_the_analysis_is_also_saved_as_a_readable_file_and_can_be_read_back(tmp_path):
+    from pathlib import Path
+    c, fake = make(tmp_path)
+    pid = project(c)
+    assert c.get(f"/api/projects/{pid}/company").json() == {"state": "none"}
+    r = c.post(f"/api/projects/{pid}/company", json={}).json()
+    f = Path(r["saved_to"])
+    assert f.parent == tmp_path / "company" and f.name == "엘에스아이티씨_주_01528327.md"
+    assert f.read_text(encoding="utf-8").startswith("[기업 공시 정보") and "대표자: 조의제" in f.read_text(encoding="utf-8") and KEY not in f.read_text(encoding="utf-8")
+    n = len(fake.requests)
+    got = c.get(f"/api/projects/{pid}/company").json()
+    assert got["state"] == "done" and got["text"] == f.read_text(encoding="utf-8").rstrip("\n") and got["saved_to"] == r["saved_to"] and got["corp_code"] == "01528327"
+    assert len(fake.requests) == n  # reading it back asks DART nothing
+    assert c.get("/api/projects/nope/company").status_code == 404
+
+
+def test_a_company_name_cannot_point_the_file_outside_its_folder(tmp_path):
+    from aiops.core.dart import save_report
+    for bad in ("../../evil", "a/b\c", "..", "", "<script>"):
+        p = save_report(tmp_path / "company", {"corp_name": bad, "corp_code": "00000001"}, "x")
+        assert p and Path(p).resolve().parent == (tmp_path / "company").resolve() and Path(p).read_text(encoding="utf-8") == "x\n"
+
+
+def test_a_file_that_cannot_be_written_does_not_lose_the_analysis(tmp_path):
+    (tmp_path / "company").write_text("a file where the folder should be", encoding="utf-8")
+    c, _ = make(tmp_path)
+    pid = project(c)
+    r = c.post(f"/api/projects/{pid}/company", json={}).json()
+    assert r["status"] == "found" and r["saved_to"] == "" and len(dart_resources(c, pid)) == 1

@@ -986,12 +986,23 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         if out["status"] != "found":
             return {"status": out["status"], "candidates": out["candidates"]}
         old = [r for r in projects.list_project_resources(project_id) if r["source_type"] == "dart" and r["owner_project_id"] == project_id]
+        saved_to = dart_mod.save_report(Path(data_dir) / "company", out["meta"], out["text"])  # a copy to open and read: the data folder is git-ignored
         rid = projects.add_own_resource(project_id, f"기업 공시 정보 — {out['meta']['corp_name']}", out["text"], office.research_role, source_name="opendart", source_type="dart",
-                                        meta={**out["meta"], "intended_role": office.research_role})
+                                        meta={**out["meta"], "intended_role": office.research_role, "saved_to": saved_to})
         for r in old:  # the new one is made first, then the old one goes (a failure in between never leaves the project without)
             projects.detach_resource(project_id, r["id"])
             projects.library.delete_resource(r["id"])
-        return {"status": "found", "resource_id": rid, "name": out["meta"]["corp_name"], "sections": out["meta"]["sections"], "candidates": out["candidates"]}
+        return {"status": "found", "resource_id": rid, "name": out["meta"]["corp_name"], "sections": out["meta"]["sections"], "candidates": out["candidates"], "saved_to": saved_to}
+
+    @app.get("/api/projects/{project_id}/company")
+    def project_company_get(project_id: str):
+        """The stored company analysis (text and where it was queried from), or {"state": "none"}. Reads the record only: nothing is asked of DART."""
+        project_or_404(project_id)
+        c = project_facts(project_id)["company"]
+        if c["state"] != "done":
+            return c
+        r = projects.library.get_resource(c["resource_id"])
+        return {**c, "name": r["name"], "text": r["text"], "saved_to": r["meta"].get("saved_to", "")}
 
     @app.post("/api/projects/{project_id}/matching")
     def project_matching(project_id: str, req: ResearchReq):

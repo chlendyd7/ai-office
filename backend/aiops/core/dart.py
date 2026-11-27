@@ -226,6 +226,19 @@ def render(facts: dict, today: date) -> str:
     return "\n".join(lines)
 
 
+def save_report(folder: Path, meta: dict, text: str) -> str:
+    """A readable copy of the analysis as a markdown file -> its path ('' if it could not be written: the analysis itself is kept regardless).
+    The name is built from the company's name and code with everything else removed, so no company name can point outside the folder."""
+    safe = re.sub(r"[^0-9A-Za-z가-힣]+", "_", meta.get("corp_name", "")).strip("_")[:40] or "company"
+    path = folder / f"{safe}_{meta['corp_code']}.md"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        path.write_text(text + "\n", encoding="utf-8")
+    except OSError:
+        return ""
+    return str(path)
+
+
 def analyze(name: str, *, dart: Dart, cache_path: Path, today: date, corp_code: str = "") -> dict:
     """-> {"status": "found" | "ambiguous" | "none", "candidates": [...], "text": ..., "meta": {...}}. text/meta only when found.
     `corp_code` is a person's choice among the candidates (it must be a company on DART's list)."""
