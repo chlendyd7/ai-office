@@ -18,6 +18,7 @@ class LLMResult:
     queries: list[str] | None = None
     sources: list[dict] | None = None  # [{"url", "title", "page_age"}] from the search results themselves
     segments: list[dict] | None = None  # the answer in pieces: [{"text", "cites": [url, ...]}] (cites = the sources the gateway attached to that piece)
+    snippets: list[dict] | None = None  # [{"url", "title", "text"}]: the passages the gateway cited, verbatim from the retrieved pages (only for pages that came back)
 
 
 class LLMClient(Protocol):

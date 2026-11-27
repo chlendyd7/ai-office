@@ -158,3 +158,35 @@ def test_a_computed_figure_does_not_block_the_pass_but_is_recorded_for_the_reade
     s = scores(eng, rid)[0]
     assert s["passed"] is True and s["blocked_by"] == [] and s["checks"]["facts"]["derived"] == ["75"]
     assert summarize(eng.store.read(rid))["stop_reason"] == "passed"
+
+
+# ---- the company brief ----
+BRIEF_JD = "자격요건: SQL, Python 3년 이상\n\n[참고: 회사 분석 브리프 — A사]\n1. [지원동기] “제조 현장의 IT·OT 역량에 인공지능(AI)을 접목한다” — 출처: 웹: 뉴스"
+
+
+def test_with_a_company_brief_the_writer_may_use_its_quotations_and_the_reviewer_accepts_them():
+    w = _writer_prompt({**INPUT, "jd": BRIEF_JD}, "", "")
+    assert "[회사 이야기]" in w and "그 인용에 있는 사실만" in w and "인용 1~2개를 골라" in w and "만들지 마세요" in w and "억지로 넣지 마세요" in w
+    assert w.index("[회사 이야기]") < w.index("개선된 자기소개서 본문만 출력하세요.") and w.rstrip().endswith("개선된 자기소개서 본문만 출력하세요.")  # the output instruction stays last
+    assert "[규칙] [근거 자료]에 적힌" in w  # the material rule is still there: the applicant's own facts come from the applicant's material
+    r = _reviewer_prompt({**INPUT, "jd": BRIEF_JD}, GOOD, [], None, "")
+    assert "회사 분석 브리프 …]` 인용에 있으면 근거로 인정" in r and "인용에 없는 회사 사실이나 숫자가 있으면 '근거일치'를 낮게" in r and r.index("[회사 이야기]") < r.index("출력 형식")
+
+
+def test_without_a_company_brief_nothing_changes_for_the_writer_and_the_reviewer():
+    for inp in (INPUT, {**INPUT, "jd": "자격요건 [참고: 회사 조사 — A사]\n웹 조사 글"}, {**INPUT, "jd": ""}):
+        assert "[회사 이야기]" not in _writer_prompt(inp, "", "") and "[회사 이야기]" not in _reviewer_prompt(inp, GOOD, [], None, "")
+    plain = {"job": "J", "question": "Q", "max_chars": 300, "jd": BRIEF_JD}  # no material: the plain prompts never talk about a brief
+    assert "[회사 이야기]" not in _writer_prompt(plain, "D", "F") and "[회사 이야기]" not in _reviewer_prompt(plain, "D", [])
+
+
+def test_a_number_from_the_company_brief_is_allowed_and_one_that_is_not_in_it_is_blocked(tmp_path):
+    jd = "자격요건: SQL\n\n[참고: 회사 분석 브리프 — A사]\n1. [지원동기] “2021년 IT사업 분할을 통해 설립된 기업입니다” — 출처: 웹: 소개"
+    inp = {**INPUT, "jd": jd, "max_chars": 0}
+    ok = "2021년 IT사업 분할로 설립된 회사에서 처리 시간을 8시간에서 2시간으로 줄인 경험을 살리고 싶습니다."
+    made_up = "2015년 설립된 회사에서 처리 시간을 8시간에서 2시간으로 줄인 경험을 살리고 싶습니다."
+    eng, rid = run(tmp_path, Script([ok], [review_json(10)]), inp=inp)
+    assert scores(eng, rid)[0]["blocked_by"] == []  # a company fact that is in the brief is a fact the writer may use
+    eng, rid = run(tmp_path / "b", Script([made_up, ok], [review_json(10)]), inp=inp)
+    s1 = scores(eng, rid)[0]
+    assert s1["blocked_by"] == ["facts"] and "2015" in s1["checks"]["facts"]["numbers"]  # one that is nowhere in the material is still stopped

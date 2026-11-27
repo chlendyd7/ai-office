@@ -74,9 +74,9 @@ def parse_limit(title: str, limit_text: str) -> dict:
 CUSTOM_INPUTS = [{"key": "jd", "label": "직무 설명"}, {"key": "evidence", "label": "내 근거 자료 (추가 정보 답변 포함)"},
                  {"key": "research", "label": "회사 조사 글 (검수한 것만)"}, {"key": "matching", "label": "매칭표 (모델이 만든 표)"},
                  {"key": "answers", "label": "지금까지의 답변 (최종본, 없으면 최신 초안)"}, {"key": "questions", "label": "문항 목록"}]
-CUSTOM_AFTER = [{"key": "start", "label": "맨 처음"}, {"key": "company", "label": "기업 분석(공시) 뒤"}, {"key": "research", "label": "회사 조사 뒤"}, {"key": "matching", "label": "매칭표 뒤"},
+CUSTOM_AFTER = [{"key": "start", "label": "맨 처음"}, {"key": "company", "label": "기업 분석(공시) 뒤"}, {"key": "brief", "label": "기업 분석 브리프 뒤"}, {"key": "research", "label": "회사 조사 뒤"}, {"key": "matching", "label": "매칭표 뒤"},
                 {"key": "drafting", "label": "문항 작성 뒤"}, {"key": "consistency", "label": "문항 간 점검 뒤"}]
-BUILTIN_STEPS = ("company", "research", "matching", "drafting", "consistency")
+BUILTIN_STEPS = ("company", "brief", "research", "matching", "drafting", "consistency")
 MAX_CUSTOM = 8
 
 
@@ -220,6 +220,8 @@ SETTINGS_FIELDS = [
     {"name": "model_researcher", "label": "회사 조사 모델", "type": "text", "default": "claude-haiku-4-5"},
     {"name": "research_searches", "label": "회사 조사 검색 횟수 상한 (검색 1회 ≈ 입력 약 1.9만 토큰)", "type": "number", "default": 3, "min": 1, "max": 5},
     {"name": "research_budget_usd", "label": "회사 조사 예산 USD", "type": "decimal", "default": 0.15, "min": 0.01, "max": 2},
+    {"name": "model_brief", "label": "기업 분석 브리프 모델 (직무에 맞는 회사 이야기 고르기)", "type": "text", "default": "claude-sonnet-5"},
+    {"name": "brief_budget_usd", "label": "기업 분석 브리프 예산 USD (고르는 호출 하나)", "type": "decimal", "default": 0.1, "min": 0.01, "max": 1},
     {"name": "model_matcher", "label": "매칭표 모델", "type": "text", "default": "claude-haiku-4-5"},
     {"name": "matching_budget_usd", "label": "매칭표 예산 USD", "type": "decimal", "default": 0.05, "min": 0.005, "max": 1},
     {"name": "model_checker", "label": "문항 간 점검 모델", "type": "text", "default": "claude-haiku-4-5"},
@@ -235,6 +237,7 @@ SETTINGS_FIELDS = [
 ]
 AGENTS = [
     {"key": "researcher", "label": "회사 조사", "stage": "company_research", "prompt_role": None},
+    {"key": "briefer", "label": "기업 분석 브리프", "stage": "company_research", "prompt_role": None},
     {"key": "matcher", "label": "매칭", "stage": "matching", "prompt_role": None},
     {"key": "checker", "label": "문항 간 점검", "stage": "consistency", "prompt_role": None},
     {"key": "promptmaker", "label": "프롬프트 작가", "stage": "prompts", "prompt_role": None},
@@ -320,7 +323,7 @@ CAREER = Office(
     research_subject=lambda project: {"company": project["brief"].get("company", ""), "role": project["brief"].get("role", "")},
     research_role="reference",  # background about the company, not the applicant's own facts nor the job description
     status_of=status_of,
-    pipeline_steps=[{"key": "company", "label": "기업 분석 (공시)", "default": True}, {"key": "research", "label": "회사 조사 (웹 검색)", "default": False}, {"key": "matching", "label": "매칭표", "default": True},
+    pipeline_steps=[{"key": "company", "label": "기업 분석 (공시)", "default": True}, {"key": "brief", "label": "기업 분석 브리프 (직무 핏)", "default": True}, {"key": "research", "label": "회사 조사 (웹 검색)", "default": False}, {"key": "matching", "label": "매칭표", "default": True},
                     {"key": "drafting", "label": "문항 작성", "default": True}, {"key": "consistency", "label": "문항 간 점검", "default": True}],
     intake={"prompt": INTAKE_PROMPT, "brief_fields": ["company", "role"], "kind": "answer", "parse_item": parse_limit, "resource_name": "공고 (이미지에서 읽음)"},
     settings_check=check_settings,

@@ -217,3 +217,32 @@ def test_a_note_with_no_citation_at_all_is_not_kept_and_the_reason_is_shown(tmp_
         research(store=store, llm_factory=lambda cfg: client, prices=load_prices(PRICING_FILE), company="없는회사", role="x")
     assert "정확히 일치하는 회사를 찾을 수 없었습니다" in str(e.value)  # the user sees what the model said, so a typo in the name is obvious
     assert summarize(store.read(store.list_runs()[0]))["status"] == "failed"  # and the spend is on the record
+
+
+def test_the_passages_the_gateway_cited_are_kept_verbatim_only_for_pages_that_came_back():
+    def handler(request: httpx.Request) -> httpx.Response:
+        cite = lambda url, text, title="t": {"type": "web_search_result_location", "url": url, "title": title, "cited_text": text}
+        return httpx.Response(200, json={
+            "content": [
+                {"type": "web_search_tool_result", "tool_use_id": "t1", "content": [{"type": "web_search_result", "url": S1["url"], "title": S1["title"], "encrypted_content": "x"}]},
+                {"type": "text", "text": "가", "citations": [cite(S1["url"], "  당사는   2021년에\n설립되었다. ", "회사 소개"), cite(S1["url"], "당사는 2021년에 설립되었다."), cite(S1["url"], "두 번째 구절"),
+                                                         cite(S3["url"], "돌아오지 않은 페이지의 구절"), {"type": "web_search_result_location", "url": S1["url"], "title": "x"}]}],
+            "usage": {"input_tokens": 10, "output_tokens": 5, "server_tool_use": {"web_search_requests": 1}}})
+
+    client = HChatClient(LLMConfig(mode="hchat", model="m"), env={"H_CHAT_API_KEY": "k", "H_CHAT_BASE_URL": "http://gw/api/v3"}, transport=httpx.MockTransport(handler))
+    r = client.complete(agent="r", purpose="research", prompt="p", meta={}, tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 1}])
+    # whitespace is tidied, the same passage is kept once, a page that never came back and a citation without text are left out
+    assert r.snippets == [{"url": S1["url"], "title": "회사 소개", "text": "당사는 2021년에 설립되었다."}, {"url": S1["url"], "title": "t", "text": "두 번째 구절"}]
+
+
+def test_a_research_carries_the_cited_passages_in_its_meta(tmp_path):
+    class WithSnippets(Searcher):
+        def complete(self, **kw):
+            r = super().complete(**kw)
+            r.snippets = [{"url": S1["url"], "title": "회사 소개", "text": "당사는 2021년에 설립되었다."}]
+            return r
+
+    _, out = run_research(tmp_path, WithSnippets())
+    assert out["meta"]["snippets"] == [{"url": S1["url"], "title": "회사 소개", "text": "당사는 2021년에 설립되었다."}]
+    _, plain = run_research(tmp_path / "b", Searcher())
+    assert plain["meta"]["snippets"] == []

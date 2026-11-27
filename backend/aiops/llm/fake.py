@@ -29,7 +29,13 @@ class FakeLLM:
             src = [{"url": "https://example.com/fake-source-1", "title": f"{company} 소개 (가짜)", "page_age": ""},
                    {"url": "https://example.com/fake-source-2", "title": f"{company} 소식 (가짜)", "page_age": ""}]
             return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text), searches=1, queries=[f"{company} 소개"], sources=src,
-                             segments=[{"text": f"{company}의 사업 개요 (가짜 조사).", "cites": [src[0]["url"]]}, {"text": "추가로 확인되지 않은 내용도 있다.", "cites": []}])
+                             segments=[{"text": f"{company}의 사업 개요 (가짜 조사).", "cites": [src[0]["url"]]}, {"text": "추가로 확인되지 않은 내용도 있다.", "cites": []}],
+                             snippets=[{"url": src[0]["url"], "title": src[0]["title"], "text": f"{company}는 데이터 플랫폼 사업을 하는 회사입니다 (가짜 인용)."}])
+        if purpose == "brief":  # picks the first sentence of the first two sources as its "quotations" (so a free run exercises the whole path)
+            picks = [{"src": s["id"], "quote": " ".join(s["text"].split())[:30], "point": f"{s['label']}의 사실 (가짜)", "fit": f"{meta.get('role', '')} 직무와 이을 수 있음 (가짜)",
+                      "use": "지원동기"} for s in (meta.get("sources") or [])[:2]]
+            text = json.dumps({"items": picks}, ensure_ascii=False)
+            return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text))
         if purpose == "intake":  # cannot read a picture: a clearly fake, fixed reading, so the form and the flow can be tried for free
             transcript = ("=== 이미지 1 ===\n(가짜 읽기) 채용 공고\n회사: 가짜회사\n직무: 가짜직무\n"
                           "1. 지원동기를 서술하시오 (800자 이내, 공백 포함)\n2. 협업 경험을 쓰시오 (공백 제외 500자)")

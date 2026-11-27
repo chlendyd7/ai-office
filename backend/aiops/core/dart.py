@@ -11,6 +11,7 @@ What this module is careful about:
 """
 from __future__ import annotations
 
+import html
 import io
 import json
 import logging
@@ -94,8 +95,7 @@ def parse_corps(content: bytes) -> list[list[str]]:
         z = zipfile.ZipFile(io.BytesIO(content))
         root = ET.fromstring(z.read(z.namelist()[0]))
     except (zipfile.BadZipFile, ET.ParseError, IndexError):
-        m = re.search(rb"<status>(\d+)</status>", content)
-        raise DartError(f"DART: {STATUS_TEXT.get(m.group(1).decode(), '회사 목록을 읽지 못했습니다')}" if m else "DART의 회사 목록을 읽지 못했습니다") from None
+        raise _zip_error(content) from None
     out = [[(e.findtext("corp_code") or "").strip(), (e.findtext("corp_name") or "").strip(), (e.findtext("corp_eng_name") or "").strip(),
             (e.findtext("stock_code") or "").strip()] for e in root.iter("list")]
     if not out:
@@ -156,6 +156,58 @@ def fetch_facts(dart: Dart, corp_code: str, today: date) -> dict:
                 out[key] = {"year": year, "rows": j["list"]}
                 break
     return out
+
+
+BUSINESS_CHARS = 6000
+MAX_REPORT_BYTES = 60 * 1024 * 1024  # a business report is a few MB of xml; far beyond that is not worth reading
+_TABLE = re.compile(r"<TABLE-GROUP.*?</TABLE-GROUP>|<TABLE\b.*?</TABLE>", re.S)
+_ROMAN_TITLE = re.compile(r"<TITLE[^>]*>\s*([IVX]+)\.\s*([^<]*)</TITLE>")
+
+
+def business_text(xml: str, limit: int = BUSINESS_CHARS) -> tuple[str, bool]:
+    """The narrative of 'II. 사업의 내용' in a business report (the overview and the main products and services), as plain text:
+    -> (text, cut). Tables are left out (their figures are in the finance part), '3.' and later subsections too. ('', False) if the report has no such part."""
+    start = next((m for m in _ROMAN_TITLE.finditer(xml) if m.group(1) == "II" and "사업의내용" in m.group(2).replace(" ", "")), None)
+    if not start:
+        return "", False
+    body = xml[start.end():]
+    end = re.search(r"<TITLE[^>]*>\s*(?:III\.|3\.)", body)  # the next part, or the third subsection (raw materials, facilities: not a story to tell)
+    body = _TABLE.sub("", body[: end.start()] if end else body)
+    body = re.sub(r"</P>|<BR\s*/?>|</TITLE>", "\n", body)
+    lines = [" ".join(html.unescape(re.sub(r"<[^>]+>", "", ln)).split()) for ln in body.splitlines()]  # a tag inside a sentence leaves no gap in it
+    text = "\n".join(ln for ln in lines if ln)
+    if len(text) <= limit:
+        return text, False
+    cut = text[:limit].rsplit("\n", 1)[0] if "\n" in text[:limit] else text[:limit]
+    return cut + "\n(이하 생략)", True
+
+
+def _zip_error(content: bytes) -> DartError:
+    m = re.search(rb"<status>(\d+)</status>", content)
+    return DartError(f"DART: {STATUS_TEXT.get(m.group(1).decode(), '내려받은 파일을 읽지 못했습니다')}" if m else "DART에서 내려받은 파일을 읽지 못했습니다")
+
+
+def fetch_business(dart: Dart, corp_code: str, today: date) -> dict | None:
+    """The latest business report's description of what the company does -> {"report", "rcept_no", "text", "cut"}, or None when the company
+    files no business report (non-listed companies mostly) or the report has no such part."""
+    j = dart.json("list.json", corp_code=corp_code, bgn_de=(today - timedelta(days=800)).strftime("%Y%m%d"), end_de=today.strftime("%Y%m%d"),
+                  pblntf_detail_ty="A001", page_count=10)
+    rows = [r for r in (j or {}).get("list", []) if "사업보고서" in r.get("report_nm", "")]
+    if not rows:
+        return None
+    latest = max(rows, key=lambda r: (r["rcept_dt"], r["rcept_no"]))
+    content = dart.get("document.xml", rcept_no=latest["rcept_no"]).content
+    if len(content) > MAX_REPORT_BYTES:
+        return None
+    try:
+        z = zipfile.ZipFile(io.BytesIO(content))
+        names = z.namelist()
+        main = f"{latest['rcept_no']}.xml" if f"{latest['rcept_no']}.xml" in names else max(z.infolist(), key=lambda i: i.file_size).filename
+        xml = z.read(main).decode("utf-8", "replace")
+    except (zipfile.BadZipFile, ValueError):
+        raise _zip_error(content) from None
+    text, cut = business_text(xml)
+    return {"report": latest["report_nm"], "rcept_no": latest["rcept_no"], "text": text, "cut": cut} if text else None
 
 
 def _day(s: str) -> str:
@@ -254,5 +306,17 @@ def analyze(name: str, *, dart: Dart, cache_path: Path, today: date, corp_code: 
         return {**res, "text": "", "meta": {}}
     cand = res["candidates"][0]
     facts = fetch_facts(dart, cand["corp_code"], today)
-    sections = {"company": True, "disclosures": bool((facts["disclosures"] or {}).get("list")), "employees": bool(facts["employees"]), "financials": bool(facts["financials"])}
-    return {**res, "text": render(facts, today), "meta": {"corp_code": cand["corp_code"], "corp_name": facts["company"].get("corp_name", ""), "queried": today.isoformat(), "sections": sections}}
+    try:  # the description of the business is a help: the facts above stand without it
+        business = fetch_business(dart, cand["corp_code"], today)
+    except DartError:
+        business = None
+    sections = {"company": True, "disclosures": bool((facts["disclosures"] or {}).get("list")), "employees": bool(facts["employees"]), "financials": bool(facts["financials"]),
+                "business": bool(business)}
+    return {**res, "text": render(facts, today), "meta": {"corp_code": cand["corp_code"], "corp_name": facts["company"].get("corp_name", ""), "queried": today.isoformat(),
+                                                           "sections": sections, "business": business}}
+
+
+def file_text(out: dict) -> str:
+    """What the saved copy contains: the facts, then the excerpt of the business report (so a person can read both in one place)."""
+    b = out["meta"].get("business")
+    return out["text"] + (f"\n\n[{b['report']} 발췌 — II. 사업의 내용]\n{b['text']}" if b else "")

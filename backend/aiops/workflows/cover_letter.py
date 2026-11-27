@@ -134,6 +134,20 @@ def _grounded(inp: dict) -> bool:
     return bool(inp.get("evidence"))
 
 
+BRIEF_MARK = "[참고: 회사 분석 브리프"  # how the project's company brief (core/companybrief.py) shows up inside [직무 설명]
+BRIEF_RULE_WRITER = (
+    "[회사 이야기] [직무 설명]의 `[참고: 회사 분석 브리프 …]`에는 회사에 대해 자료에서 글자 그대로 옮긴 인용이 있습니다. 회사에 대한 내용은 그 인용에 있는 사실만 쓸 수 있습니다. "
+    "문항이 지원 동기·입사 후 포부·회사와의 연결을 묻는다면, 지원 직무와 이어지는 인용 1~2개를 골라 지원자의 [근거 자료] 경험과 자연스럽게 이어 쓰세요 "
+    "(베끼지 말고 자기 말로 풀되 사실은 바꾸지 마세요). 인용에 없는 회사 사실이나 숫자는 만들지 마세요. 문항이 회사와 무관한 경험을 묻는다면 억지로 넣지 마세요.\n")
+BRIEF_NOTE_REVIEWER = ("[회사 이야기] 회사에 대한 사실은 [직무 설명]의 `[참고: 회사 분석 브리프 …]` 인용에 있으면 근거로 인정하세요. "
+                       "인용에 없는 회사 사실이나 숫자가 있으면 '근거일치'를 낮게 주세요.\n")
+
+
+def _has_brief(inp: dict) -> bool:
+    """A company brief is part of what the job description section carries: only then do the company rules apply (without one, nothing about the company may be said, as before)."""
+    return BRIEF_MARK in (inp.get("jd") or "")
+
+
 AVOID_NOTE = ("[다른 문항에서 이미 쓴 내용] 같은 경험·사례를 다시 쓰지 말고, [근거 자료]에서 아직 쓰지 않은 다른 경험을 고르세요. "
               "고를 다른 경험이 없으면 같은 경험이라도 다른 면(역할, 배운 점, 직무와의 연결)을 쓰세요.\n")
 
@@ -160,7 +174,8 @@ def _writer_prompt(inp: dict, draft: str, feedback: str, template: str | None = 
     mode = f" ({MODE_LABEL[inp['count_mode']]})" if inp.get("count_mode") in MODE_LABEL else ""
     values = {"job": inp.get("job", ""), "question": inp.get("question", ""), "draft": draft,
               "limit": f"[분량 제한] {_limit(inp)}자 이내{mode}\n" if _limit(inp) else "", "feedback": feedback or "없음 (첫 작성)", **_context_values(inp)}
-    return render(template, values).rstrip("\n") + "\n" + (WRITER_FIXED_EV if grounded else WRITER_FIXED)
+    fixed = WRITER_FIXED_EV.replace("개선된 자기소개서 본문만", BRIEF_RULE_WRITER + "개선된 자기소개서 본문만") if grounded and _has_brief(inp) else WRITER_FIXED_EV if grounded else WRITER_FIXED
+    return render(template, values).rstrip("\n") + "\n" + fixed
 
 
 def _reviewer_prompt(inp: dict, draft: str, rubric, template: str | None = None, extra_note: str = "") -> str:
@@ -168,7 +183,7 @@ def _reviewer_prompt(inp: dict, draft: str, rubric, template: str | None = None,
     rb = "\n".join(f"- {c.name} (가중치 {c.weight}): {c.description}" for c in rubric)
     values = {"job": inp.get("job", ""), "question": inp.get("question", ""), "rubric": rb, "draft": draft, **_context_values(inp)}
     return (render(template or (REVIEWER_TEMPLATE_EV if grounded else REVIEWER_TEMPLATE), values).rstrip("\n") + "\n"
-            + _length_note(inp, draft) + extra_note + REVIEWER_FORMAT)
+            + (BRIEF_NOTE_REVIEWER if grounded and _has_brief(inp) else "") + _length_note(inp, draft) + extra_note + REVIEWER_FORMAT)
 
 
 def _allowed_texts(inp: dict, human_comments: list[str]) -> list[str]:

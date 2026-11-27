@@ -145,7 +145,7 @@ def test_a_company_without_a_business_report_still_gets_its_basic_facts(tmp_path
     c, _ = make(tmp_path, fake=Fake(**{"empSttus.json": NO_DATA, "fnlttSinglAcnt.json": NO_DATA}))
     pid = project(c)
     r = c.post(f"/api/projects/{pid}/company", json={}).json()
-    assert r["status"] == "found" and r["sections"] == {"company": True, "disclosures": True, "employees": False, "financials": False}
+    assert r["status"] == "found" and r["sections"] == {"company": True, "disclosures": True, "employees": False, "financials": False, "business": False}
     text = c.get(f"/api/library/resources/{dart_resources(c, pid)[0]['id']}").json()["text"]
     assert "조회되지 않은 것: 직원 현황, 재무 요약" in text and "대표자: 조의제" in text and corp_zip() and COMPANY["corp_name"] in text
 

@@ -22,7 +22,7 @@ from ..core.convert import DEFAULT_MAX_COST_USD, DEFAULT_MODEL, convert, estimat
 from ..core.extract import ExtractError, analyze, bad_pages, check_length, ok_text, skip_warnings
 from ..core.jobqueue import JobQueue, Worker
 from ..core.library import Library, parse_import
-from ..core import consistency as consistency_mod, customstep as customstep_mod, dart as dart_mod, intake as intake_mod, matching as matching_mod, pipeline as pipeline_mod, promptmaker as promptmaker_mod
+from ..core import companybrief as brief_mod, consistency as consistency_mod, customstep as customstep_mod, dart as dart_mod, intake as intake_mod, matching as matching_mod, pipeline as pipeline_mod, promptmaker as promptmaker_mod
 from ..core.pricing import load_prices, read_pricing_file
 from ..core.projects import Projects
 from ..core.research import estimate_max_usd as estimate_research_usd, research
@@ -36,7 +36,7 @@ from ..workflows import REGISTRY
 BACKEND = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).parent / "static"
 PRICING_FILE = BACKEND / "pricing.json"
-INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline", "promptmaker", "custom"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
+INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline", "promptmaker", "custom", "brief"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
 
 
 class StartReq(BaseModel):
@@ -723,9 +723,10 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         ds, rs = projects.list_deliverables(project_id), projects.list_project_resources(project_id)
         office = office_or_400(p["office"])
         runs: dict[str, list[dict]] = {}
-        table, cost, plrun, creport, texts = None, 0.0, None, None, {}
+        table, cost, plrun, creport, texts, bref = None, 0.0, None, None, {}, None
         for rid in store.runs_with("project_id", project_id):  # newest first
             ev = store.read(rid)
+            bref = bref or brief_mod.brief_of(ev)
             table = table or matching_mod.matching_of(ev)  # the newest successful match is the project's current table
             plrun = plrun or pipeline_mod.pipeline_of(ev)
             creport = creport or consistency_mod.consistency_of(ev)
@@ -755,12 +756,14 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         dart_rs = [r for r in own if r["source_type"] == "dart"]
         company = {"state": "done", "resource_id": dart_rs[0]["id"], **{k: v for k, v in projects.library.get_resource(dart_rs[0]["id"])["meta"].items() if k in ("corp_code", "corp_name", "queried", "sections")}} \
             if dart_rs else {"state": "none"}
+        brief_rs = [r for r in own if r["source_type"] == "brief"]
+        brief = {"state": "done", **bref, "stale": bref["inputs_hash"] != brief_mod.inputs_hash(*brief_inputs(p, office)), "resource_id": brief_rs[0]["id"] if brief_rs else ""} if bref else {"state": "none"}
         answers = [{"id": d["id"], "title": d["title"], "text": d["final_content"] or texts.get(d["id"], "")} for d in ds]
         answers = [a for a in answers if a["text"].strip()]
         consistency = {**creport, "stale": consistency_mod.is_stale(creport["inputs"], consistency_mod.inputs_of(answers))} if creport else None
         pipeline = {**plrun, "active": project_id in pipelines} if plrun else None
         return {"project": p, "deliverables": ds, "resources": rs, "runs": runs, "settings": office.clean_settings(p["settings"]), "readiness": ready,
-                "matching": matching, "research": research, "company": company, "cost_usd": round(cost, 6), "consistency": consistency, "pipeline": pipeline, "custom_pending": custom_pending, "_answers": answers}
+                "matching": matching, "research": research, "company": company, "brief": brief, "cost_usd": round(cost, 6), "consistency": consistency, "pipeline": pipeline, "custom_pending": custom_pending, "_answers": answers}
 
     def project_view(project_id: str) -> dict:
         view = project_facts(project_id)
@@ -775,6 +778,17 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         full = lambda rows: [projects.library.get_resource(r["id"]) for r in rows]
         return (full([r for r in rs if r["role"] == office.match_jd_role]),
                 full([r for r in rs if r["role"] == office.match_evidence_role and r["source_type"] != "answers"]))
+
+    def brief_inputs(p: dict, office) -> tuple:
+        """What a company brief is made from, apart from the web: (company, role, job description, DART facts, DART business description)."""
+        subject = office.research_subject(p) if office.research_subject else {}
+        jd_rs, _ = match_material(p, office)
+        dart_rs = [r for r in projects.library.list_resources(p["id"]) if r["source_type"] == "dart"]
+        facts, business = "", None
+        if dart_rs:
+            d = projects.library.get_resource(dart_rs[0]["id"])
+            facts, business = d["text"], d["meta"].get("business")
+        return (subject.get("company") or "").strip(), (subject.get("role") or "").strip(), matching_mod.jd_text(jd_rs), facts, business
 
     def clean(fn, *args, **kwargs):
         try:
@@ -986,7 +1000,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         if out["status"] != "found":
             return {"status": out["status"], "candidates": out["candidates"]}
         old = [r for r in projects.list_project_resources(project_id) if r["source_type"] == "dart" and r["owner_project_id"] == project_id]
-        saved_to = dart_mod.save_report(Path(data_dir) / "company", out["meta"], out["text"])  # a copy to open and read: the data folder is git-ignored
+        saved_to = dart_mod.save_report(Path(data_dir) / "company", out["meta"], dart_mod.file_text(out))  # a copy to open and read: the data folder is git-ignored
         rid = projects.add_own_resource(project_id, f"기업 공시 정보 — {out['meta']['corp_name']}", out["text"], office.research_role, source_name="opendart", source_type="dart",
                                         meta={**out["meta"], "intended_role": office.research_role, "saved_to": saved_to})
         for r in old:  # the new one is made first, then the old one goes (a failure in between never leaves the project without)
@@ -1003,6 +1017,47 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             return c
         r = projects.library.get_resource(c["resource_id"])
         return {**c, "name": r["name"], "text": r["text"], "saved_to": r["meta"].get("saved_to", "")}
+
+    def brief_estimate(st: dict, facts: str, business: dict | None, role: str, jd: str, company: str) -> float:
+        """Worst case of a whole brief: the web search plus the choosing call (its prompt sized for the web passages it may be given)."""
+        room = "가" * (brief_mod.MAX_WEB_PASSAGES * 400)
+        prompt = brief_mod.prepare(company, role, jd, brief_mod.sources_of(facts=facts, business=business, snippets=[{"url": "u", "title": "", "text": room}]))
+        return round(estimate_research_usd(st["model_researcher"], st["research_searches"], eng.prices) + brief_mod.estimate_max_usd(st["model_brief"], prompt, eng.prices), 4)
+
+    @app.post("/api/projects/{project_id}/company/brief")
+    def project_brief(project_id: str, req: ResearchReq):
+        """The company facts worth writing about for THIS job: a web search for what the company does, plus the DART facts and business description,
+        from which a model picks, each pick with a quotation the code has checked word for word against its source (core/companybrief.py).
+        The checked quotations become the project's own resource (background for the writing); the model's own wording is only recorded."""
+        p = project_or_404(project_id)
+        office = office_or_400(p["office"])
+        if not office.research_subject:
+            raise HTTPException(400, f"office {office.key!r} does not research")
+        company, role, jd, facts, business = brief_inputs(p, office)
+        if not company:
+            raise HTTPException(400, "회사 이름이 비어 있습니다")
+        st = clean(office.clean_settings, p["settings"])
+        if st["mode"] == "hchat" and not req.confirm_real:
+            raise HTTPException(400, f"실제 호출은 비용이 듭니다 (웹 검색 {st['research_searches']}회 + 고르기 1회, 최대 약 ${brief_estimate(st, facts, business, role, jd, company)}). confirm_real=true 로 확인해 주세요")
+        link = {"project_id": project_id}
+        web = brief_mod.gather_web(store=store, llm_factory=eng.llm_factory, prices=eng.prices, company=company, role=role, model=st["model_researcher"], mode=st["mode"],
+                                   max_searches=st["research_searches"], budget_usd=st["research_budget_usd"], link=link)
+        sources = brief_mod.sources_of(facts=facts, business=business, snippets=web["snippets"])
+        try:
+            out = brief_mod.make(store=store, llm_factory=eng.llm_factory, prices=eng.prices, company=company, role=role, jd=jd, sources=sources,
+                                 ihash=brief_mod.inputs_hash(company, role, jd, facts, business), model=st["model_brief"], mode=st["mode"], budget_usd=st["brief_budget_usd"], link=link)
+        except brief_mod.BriefError as e:
+            raise HTTPException(400, str(e) + (f" ({web['warning']})" if web["warning"] else ""))
+        rid = brief_mod.save_resource(projects, project_id, role=role, name=f"회사 분석 브리프 — {company}", resource_role=office.research_role, items=out["items"])
+        return {"resource_id": rid, "run_id": out["run_id"], "web_run_id": web["run_id"], "items": len(out["items"]), "dropped": out["dropped"],
+                "warnings": [*([web["warning"]] if web["warning"] else []), *out["warnings"]], "cost_usd": round(out["cost_usd"] + web["cost_usd"], 6),
+                "sources": {"dart": bool(facts), "business": bool(business), "web": len(web["snippets"])}}
+
+    @app.get("/api/projects/{project_id}/company/brief")
+    def project_brief_get(project_id: str):
+        """The project's current brief with each pick's quotation, source and the model's reasons (for a person to read), or {"state": "none"}. Asks nobody."""
+        project_or_404(project_id)
+        return project_facts(project_id)["brief"]
 
     @app.post("/api/projects/{project_id}/matching")
     def project_matching(project_id: str, req: ResearchReq):
@@ -1155,6 +1210,26 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 return {"outcome": "skipped", "note": f"같은 이름의 회사가 {len(out['candidates'])}곳 — 프로젝트 화면의 '기업 분석'에서 골라 주세요"}
             return {"outcome": "skipped", "note": "DART에서 이 회사 이름을 찾지 못함"}
 
+        def brief_plan():
+            company, role, jd, facts, business = brief_inputs(p, office)
+            if not company:
+                return {"will": "skip", "reason": "회사 이름이 비어 있음", "est_usd": 0.0}
+            b = project_facts(pid)["brief"]
+            if b["state"] == "done" and not b["stale"]:
+                return {"will": "skip", "reason": "브리프가 이미 있음 (공고·공시가 그대로)", "est_usd": 0.0}
+            return {"will": "run", "reason": "", "est_usd": usd(brief_estimate(st, facts, business, role, jd, company))}
+
+        def brief_fn(ctx):
+            pl = brief_plan()
+            if pl["will"] == "skip":
+                return {"outcome": "skipped", "note": pl["reason"]}
+            ctx.guard(pl["est_usd"], "기업 분석 브리프")
+            try:
+                out = project_brief(pid, ResearchReq(confirm_real=True))
+            except HTTPException as e:  # nothing worth keeping, or no way to search: this step is a help, not a gate
+                return {"outcome": "skipped", "note": str(e.detail)}
+            return {"outcome": "done", "note": f"직무에 맞는 회사 이야기 {out['items']}개 (인용 확인됨)"}
+
         def research_plan():
             if project_facts(pid)["research"] != "none":
                 return {"will": "skip", "reason": "조사 글이 이미 있음", "est_usd": 0.0}
@@ -1225,7 +1300,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                         model=st["model_checker"], mode=st["mode"], link={"project_id": pid}, guidance=st.get("guidance_checker", ""))
             return {"outcome": "done", "note": f"겹치거나 어긋나는 곳 {len(out['issues'])}개"}
 
-        impls = {"company": {"plan": company_plan, "fn": company_fn}, "research": {"plan": research_plan, "fn": research_fn}, "matching": {"plan": matching_plan, "fn": matching_fn},
+        impls = {"company": {"plan": company_plan, "fn": company_fn}, "brief": {"plan": brief_plan, "fn": brief_fn}, "research": {"plan": research_plan, "fn": research_fn}, "matching": {"plan": matching_plan, "fn": matching_fn},
                  "drafting": {"plan": drafting_plan, "fn": drafting_fn}, "consistency": {"plan": consistency_plan, "fn": consistency_fn}}
         for s in effective_steps(office, st):
             if s["custom"]:

@@ -146,7 +146,7 @@ def research(*, store: RunStore, llm_factory, prices: dict[str, dict], company: 
     cited = {s["url"] for s in built["numbered"]}
     footer = "\n\n## 출처 (검색으로 실제 가져온 페이지)\n" + "\n".join(f"[{s['n']}] {s['title'] or s['url']} — {s['url']}" + (f" ({s['page_age']})" if s["page_age"] else "") for s in built["numbered"]) if built["numbered"] else ""
     meta = {"sources": [{**s, "cited": s["url"] in cited, "n": next((c["n"] for c in built["numbered"] if c["url"] == s["url"]), None)} for s in res.sources],
-            "queries": res.queries or [], "searches": res.searches, "model": model, "uncited_share": built["uncited_share"]}
+            "queries": res.queries or [], "searches": res.searches, "model": model, "uncited_share": built["uncited_share"], "snippets": res.snippets or []}
     store.append(run_id, "run_finished", status="researched", reason="researched")
     s = summarize(store.read(run_id))
     return {"text": text + footer, "meta": meta, "warnings": warnings, "run_id": run_id, "cost_usd": s["totals"]["cost_usd"],

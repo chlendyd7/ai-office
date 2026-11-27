@@ -156,11 +156,11 @@ def own(c, pid, source_type="custom"):
 def test_an_added_agent_sits_after_the_step_it_was_placed_after_and_built_in_steps_can_be_switched(tmp_path):
     c = make(tmp_path)
     pid, _ = project(c)
-    assert [s["key"] for s in c.get(f"/api/projects/{pid}/pipeline").json()["steps"]] == ["company", "research", "matching", "drafting", "consistency"]
+    assert [s["key"] for s in c.get(f"/api/projects/{pid}/pipeline").json()["steps"]] == ["company", "brief", "research", "matching", "drafting", "consistency"]
     saved = set_agents(c, pid, [agent(after="drafting"), agent(label="처음에", after="start", inputs=["questions"])], enabled={"matching": False, "research": True})
     plan = c.get(f"/api/projects/{pid}/pipeline").json()["steps"]
     assert [(s["key"].split(":")[0], s["label"], s["custom"], s["enabled"]) for s in plan] == [
-        ("custom", "처음에", True, True), ("company", "기업 분석 (공시)", False, True), ("research", "회사 조사 (웹 검색)", False, True), ("matching", "매칭표", False, False), ("drafting", "문항 작성", False, True),
+        ("custom", "처음에", True, True), ("company", "기업 분석 (공시)", False, True), ("brief", "기업 분석 브리프 (직무 핏)", False, True), ("research", "회사 조사 (웹 검색)", False, True), ("matching", "매칭표", False, False), ("drafting", "문항 작성", False, True),
         ("custom", "면접 예상 질문", True, True), ("consistency", "문항 간 점검", False, True)]
     assert plan[0]["key"] == f"custom:{saved[1]['id']}"
     off = [dict(a, enabled=False) for a in saved]
@@ -268,7 +268,7 @@ def test_the_declaration_tells_the_screen_what_can_be_chosen_and_the_pages_exist
     c = make(tmp_path)
     d = c.get("/api/offices").json()["career"]["custom_agents"]
     assert [i["key"] for i in d["inputs"]] == ["jd", "evidence", "research", "matching", "answers", "questions"]
-    assert [i["key"] for i in d["after"]] == ["start", "company", "research", "matching", "drafting", "consistency"]
+    assert [i["key"] for i in d["after"]] == ["start", "company", "brief", "research", "matching", "drafting", "consistency"]
     assert c.get("/agents").status_code == 200 and c.get("/prompts").status_code == 200
     names = [f["name"] for f in c.get("/api/offices").json()["career"]["run_settings_fields"]]
     assert "custom_agents" in names and "pipeline_enabled" in names

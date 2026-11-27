@@ -169,7 +169,7 @@ def make(tmp_path, *, as_gateway=False, factory=None):
 
 
 def project(c, questions=("지원동기를 서술하시오", "협업 경험을 쓰시오"), settings=None):
-    pid = c.post("/api/projects", json={"office": "career", "brief": {"company": "A사", "role": "데이터 엔지니어"}, "settings": settings or {}}).json()["project"]["id"]
+    pid = c.post("/api/projects", json={"office": "career", "brief": {"company": "A사", "role": "데이터 엔지니어"}, "settings": {"pipeline_enabled": {"brief": False}, **(settings or {})}}).json()["project"]["id"]  # (the company brief has its own tests: switched off here)
     rid = c.post("/api/library/resources", json={"name": "내 경험", "text": EVIDENCE}).json()["id"]
     c.post(f"/api/projects/{pid}/resources", json={"resource_id": rid, "role": "evidence"})
     c.post(f"/api/projects/{pid}/resources/paste", json={"name": "공고", "text": JD, "role": "brief"})
@@ -205,11 +205,11 @@ def test_the_plan_says_what_would_run_what_is_skipped_and_what_it_could_cost(tmp
     c, _ = make(tmp_path)
     pid = project(c)
     plan = c.get(f"/api/projects/{pid}/pipeline").json()
-    assert [(s["key"], s["enabled"], s["will"]) for s in plan["steps"]] == [("company", True, "skip"), ("research", False, "off"), ("matching", True, "run"), ("drafting", True, "run"), ("consistency", True, "skip")]
+    assert [(s["key"], s["enabled"], s["will"]) for s in plan["steps"]] == [("company", True, "skip"), ("brief", False, "off"), ("research", False, "off"), ("matching", True, "run"), ("drafting", True, "run"), ("consistency", True, "skip")]
     assert "DART 인증키" in plan["steps"][0]["reason"]  # no key in the test environment: the free company step is skipped, not failed
-    assert "2문항" in plan["steps"][3]["reason"] and "2개 미만" in plan["steps"][4]["reason"] and plan["total_est_usd"] == 0 and plan["budget_usd"] == 0.5
+    assert "2문항" in plan["steps"][4]["reason"] and "2개 미만" in plan["steps"][5]["reason"] and plan["total_est_usd"] == 0 and plan["budget_usd"] == 0.5
     on = c.get(f"/api/projects/{pid}/pipeline", params={"steps": "research,matching"}).json()
-    assert [(s["key"], s["enabled"]) for s in on["steps"]] == [("company", False), ("research", True), ("matching", True), ("drafting", False), ("consistency", False)]
+    assert [(s["key"], s["enabled"]) for s in on["steps"]] == [("company", False), ("brief", False), ("research", True), ("matching", True), ("drafting", False), ("consistency", False)]
     assert c.get(f"/api/projects/{pid}/pipeline", params={"steps": "nope"}).status_code == 400
 
 
@@ -254,7 +254,7 @@ def test_starting_again_is_the_resume_and_finished_work_is_skipped(tmp_path):
     c.post(f"/api/projects/{pid}/pipeline/start", json={})
     wait_pipeline(c, pid, "done")
     plan = c.get(f"/api/projects/{pid}/pipeline").json()
-    assert [(s["key"], s["will"]) for s in plan["steps"]] == [("company", "skip"), ("research", "off"), ("matching", "skip"), ("drafting", "skip"), ("consistency", "skip")]
+    assert [(s["key"], s["will"]) for s in plan["steps"]] == [("company", "skip"), ("brief", "off"), ("research", "off"), ("matching", "skip"), ("drafting", "skip"), ("consistency", "skip")]
     r = c.post(f"/api/projects/{pid}/pipeline/start", json={})
     assert r.status_code == 400 and "할 일이 없습니다" in r.json()["detail"]
     n = len(c.get("/api/runs").json())
@@ -281,7 +281,7 @@ def test_an_approved_question_is_never_drafted_again_by_a_later_start(tmp_path):
     c.post(f"/api/runs/{first}/decision", json={"decision": "approve"})
     c.post(f"/api/projects/{pid}/deliverables", json={"kind": "answer", "title": "성장 과정을 쓰시오", "spec": {}})
     plan = c.get(f"/api/projects/{pid}/pipeline").json()
-    assert plan["steps"][3]["reason"] == "1문항"  # the new one only: the approved question is done and the other waits for a decision
+    assert plan["steps"][4]["reason"] == "1문항"  # the new one only: the approved question is done and the other waits for a decision
 
 
 def test_stop_ends_it_after_the_pass_in_progress_and_the_rest_waits_for_the_next_start(tmp_path):
@@ -299,7 +299,7 @@ def test_stop_ends_it_after_the_pass_in_progress_and_the_rest_waits_for_the_next
     assert pl["reason"] == "stopped" and "중지" in pl["message"]
     assert len([r for r in c.get("/api/runs").json() if r["workflow"] == "cover_letter"]) == 1  # the second question was never started
     eng.run_pass = eng.__class__.run_pass.__get__(eng)  # back to the real thing
-    assert c.get(f"/api/projects/{pid}/pipeline").json()["steps"][3]["reason"] == "1문항"
+    assert c.get(f"/api/projects/{pid}/pipeline").json()["steps"][4]["reason"] == "1문항"
     c.post(f"/api/projects/{pid}/pipeline/start", json={"steps": ["drafting"]})
     for _ in range(200):
         if len([r for r in c.get("/api/runs").json() if r["workflow"] == "cover_letter"]) == 2 and not c.get(f"/api/projects/{pid}/pipeline").json()["active"]:

@@ -35,7 +35,7 @@ def _block(a: dict) -> dict:
 def _search_facts(blocks: list[dict], usage: dict) -> dict:
     """What a web-search answer really contains: the queries run, the pages that came back (not the ones the model claims it read),
     and the answer split where the gateway attached citations."""
-    queries, sources, seen, segments = [], [], set(), []
+    queries, sources, seen, segments, cited = [], [], set(), [], []
     for b in blocks:
         kind = b.get("type")
         if kind == "server_tool_use" and b.get("name") == "web_search":
@@ -47,7 +47,16 @@ def _search_facts(blocks: list[dict], usage: dict) -> dict:
                     sources.append({"url": r["url"], "title": r.get("title", ""), "page_age": r.get("page_age") or ""})
         elif kind == "text" and b.get("text"):
             segments.append({"text": b["text"], "cites": [c["url"] for c in b.get("citations") or [] if c.get("url")]})
-    return {"searches": int((usage.get("server_tool_use") or {}).get("web_search_requests", len(queries))), "queries": queries, "sources": sources, "segments": segments}
+            cited += [c for c in b.get("citations") or [] if c.get("url") and c.get("cited_text")]
+    pages = {s["url"] for s in sources}
+    snippets, seen_text = [], set()
+    for c in cited:  # a passage of a page that really came back, as the page has it; the same passage once
+        text = " ".join(str(c["cited_text"]).split())
+        if c["url"] in pages and text and (c["url"], text) not in seen_text:
+            seen_text.add((c["url"], text))
+            snippets.append({"url": c["url"], "title": c.get("title", ""), "text": text})
+    return {"searches": int((usage.get("server_tool_use") or {}).get("web_search_requests", len(queries))), "queries": queries, "sources": sources, "segments": segments,
+            "snippets": snippets}
 
 
 class HChatClient:

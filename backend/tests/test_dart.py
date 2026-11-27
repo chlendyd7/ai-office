@@ -126,7 +126,7 @@ def test_a_found_company_becomes_a_text_with_the_api_values_as_they_are(tmp_path
     _, d = dart_of()
     out = analyze("LS ITC", dart=d, cache_path=tmp_path / "c.json", today=TODAY)
     t = out["text"]
-    assert out["status"] == "found" and out["meta"]["corp_code"] == "01528327" and out["meta"]["sections"] == {"company": True, "disclosures": True, "employees": True, "financials": True}
+    assert out["status"] == "found" and out["meta"]["corp_code"] == "01528327" and out["meta"]["sections"] == {"company": True, "disclosures": True, "employees": True, "financials": True, "business": False}
     for s in ("엘에스아이티씨(주) (LS ITC CO., LTD)", "구분: 비상장(기타 법인)", "대표자: 조의제", "설립일: 2021-01-04", "결산월: 12월", "업종코드(KSIC): 62021", "주소: 서울특별시 용산구 한강대로 92", "홈페이지: www.lsitc.com"):
         assert s in t
     assert "모델이 쓴 글이 아닙니다" in t and "2026-11-27" in t
@@ -156,7 +156,7 @@ def test_staff_and_finance_use_the_total_rows_and_the_consolidated_statements():
 def test_what_dart_has_no_data_on_is_said_so_not_filled_in(tmp_path):
     _, d = dart_of(**{"list.json": NO_DATA, "empSttus.json": NO_DATA, "fnlttSinglAcnt.json": NO_DATA})
     out = analyze("LS ITC", dart=d, cache_path=tmp_path / "c.json", today=TODAY)
-    assert "조회되지 않은 것: 최근 1년 공시, 직원 현황, 재무 요약" in out["text"] and out["meta"]["sections"] == {"company": True, "disclosures": False, "employees": False, "financials": False}
+    assert "조회되지 않은 것: 최근 1년 공시, 직원 현황, 재무 요약" in out["text"] and out["meta"]["sections"] == {"company": True, "disclosures": False, "employees": False, "financials": False, "business": False}
     assert "- 직원 수" not in out["text"] and "재무 요약 (20" not in out["text"] and "- 매출액" not in out["text"]
 
 
@@ -248,3 +248,84 @@ def test_dart_answers_that_are_errors_are_told_in_words():
     with pytest.raises(DartError, match="HTTP 302"):  # a redirect is not followed to another host
         fetch_facts(d, "01528327", TODAY)
     assert {r.url.host for r in f.requests} == {"opendart.fss.or.kr"}
+
+
+# ---- the business report ----
+REPORT_XML = """<DOCUMENT><BODY>
+<SECTION-1><TITLE ATOC="Y">I. 회사의 개요</TITLE><P>개요는 여기 나오지 않는다.</P></SECTION-1>
+<SECTION-1 ACLASS="MANDATORY"><TITLE ATOC="Y" ENG="II. Business Description">II. 사업의 내용</TITLE><P USERMARK="F-16 B"></P>
+<SECTION-2><TITLE ATOC="Y">1. 사업의 개요</TITLE><P></P><P>당사는 전자 제품을 만드는 회사입니다.&lt;참고&gt;</P>
+<TABLE-GROUP><TABLE><TR><TD>표 안의 숫자 999</TD></TR></TABLE></TABLE-GROUP>
+<P>DX 부문은 <SPAN>TV와 냉장고</SPAN>를 생산합니다.</P></SECTION-2>
+<SECTION-2><TITLE ATOC="Y">2. 주요 제품 및 서비스</TITLE><P>주요 제품은 반도체입니다.</P></SECTION-2>
+<SECTION-2><TITLE ATOC="Y">3. 원재료 및 생산설비</TITLE><P>원재료 이야기는 뺀다.</P></SECTION-2>
+</SECTION-1>
+<SECTION-1><TITLE ATOC="Y">III. 재무에 관한 사항</TITLE><P>재무 이야기도 뺀다.</P></SECTION-1></BODY></DOCUMENT>"""
+
+
+def report_zip(xml=REPORT_XML, rcept="20260310002820") -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(f"{rcept}.xml", xml)
+        z.writestr(f"{rcept}_00760.xml", "<x>첨부</x>")
+    return buf.getvalue()
+
+
+def a001_list(request):
+    assert request.url.params["pblntf_detail_ty"] == "A001"
+    return httpx.Response(200, json={"status": "000", "list": [
+        {"report_nm": "사업보고서 (2024.12)", "rcept_no": "20250311001085", "rcept_dt": "20250311"},
+        {"report_nm": "사업보고서 (2025.12)", "rcept_no": "20260310002820", "rcept_dt": "20260310"},
+        {"report_nm": "감사보고서", "rcept_no": "20260311000001", "rcept_dt": "20260311"}]})
+
+
+def test_the_business_description_is_the_narrative_of_part_two_without_tables_or_later_subsections():
+    text, cut = dart.business_text(REPORT_XML)
+    assert cut is False
+    assert text.splitlines() == ["1. 사업의 개요", "당사는 전자 제품을 만드는 회사입니다.<참고>", "DX 부문은 TV와 냉장고를 생산합니다.", "2. 주요 제품 및 서비스", "주요 제품은 반도체입니다."]
+    for left_out in ("999", "개요는 여기", "원재료", "재무 이야기"):
+        assert left_out not in text
+    assert dart.business_text("<DOCUMENT><TITLE>I. 회사의 개요</TITLE></DOCUMENT>") == ("", False)
+
+
+def test_a_long_description_is_cut_at_a_line_and_says_so():
+    xml = "<TITLE>II. 사업의 내용</TITLE>" + "".join(f"<P>문장 {i} " + "가" * 40 + "</P>" for i in range(30))
+    text, cut = dart.business_text(xml, limit=300)
+    assert cut is True and text.endswith("(이하 생략)") and len(text) < 340 and text.splitlines()[-2].startswith("문장")
+
+
+def test_the_latest_business_report_is_downloaded_and_its_description_kept():
+    seen = []
+
+    def document(request):
+        seen.append(request.url.params["rcept_no"])
+        return httpx.Response(200, content=report_zip())
+
+    f, d = dart_of(**{"list.json": a001_list, "document.xml": document})
+    b = dart.fetch_business(d, "00126380", TODAY)
+    assert seen == ["20260310002820"] and b["report"] == "사업보고서 (2025.12)" and "TV와 냉장고" in b["text"] and b["cut"] is False  # the newest one; the audit report is not a business report
+    assert {r.url.host for r in f.requests} == {"opendart.fss.or.kr"}
+
+
+def test_a_company_with_no_business_report_or_no_such_part_or_a_broken_download_has_none(tmp_path):
+    empty = lambda request: httpx.Response(200, json={"status": "013"})
+    assert dart.fetch_business(dart_of(**{"list.json": empty})[1], "00126380", TODAY) is None
+    no_part = lambda request: httpx.Response(200, content=report_zip("<DOCUMENT><TITLE>I. 회사의 개요</TITLE></DOCUMENT>"))
+    assert dart.fetch_business(dart_of(**{"list.json": a001_list, "document.xml": no_part})[1], "00126380", TODAY) is None
+    broken = lambda request: httpx.Response(200, content=b"<result><status>020</status></result>")
+    with pytest.raises(DartError, match="한도"):
+        dart.fetch_business(dart_of(**{"list.json": a001_list, "document.xml": broken})[1], "00126380", TODAY)
+    # ...which does not take the company facts down with it
+    f, d = dart_of(**{"list.json": lambda r: a001_list(r) if r.url.params.get("pblntf_detail_ty") else httpx.Response(200, json=LIST), "document.xml": broken})
+    out = analyze("LS ITC", dart=d, cache_path=tmp_path / "c.json", today=TODAY)
+    assert out["status"] == "found" and out["meta"]["business"] is None and out["meta"]["sections"]["business"] is False and "대표자: 조의제" in out["text"]
+
+
+def test_the_description_goes_into_the_meta_and_the_saved_copy_not_into_the_facts_text(tmp_path):
+    ok = lambda r: a001_list(r) if r.url.params.get("pblntf_detail_ty") else httpx.Response(200, json=LIST)
+    _, d = dart_of(**{"list.json": ok, "document.xml": lambda r: httpx.Response(200, content=report_zip())})
+    out = analyze("LS ITC", dart=d, cache_path=tmp_path / "c.json", today=TODAY)
+    assert out["meta"]["sections"]["business"] is True and "TV와 냉장고" in out["meta"]["business"]["text"] and "TV와 냉장고" not in out["text"]
+    saved = dart.file_text(out)
+    assert saved.startswith(out["text"]) and "[사업보고서 (2025.12) 발췌 — II. 사업의 내용]" in saved and "TV와 냉장고" in saved
+    assert dart.file_text({"text": "x", "meta": {}}) == "x"
