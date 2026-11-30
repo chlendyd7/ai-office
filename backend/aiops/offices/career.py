@@ -236,7 +236,7 @@ SETTINGS_FIELDS = [
     {"name": "model_matcher", "label": "매칭표 모델", "type": "text", "default": "claude-haiku-4-5"},
     {"name": "matching_budget_usd", "label": "매칭표 예산 USD", "type": "decimal", "default": 0.05, "min": 0.005, "max": 1},
     {"name": "model_checker", "label": "문항 간 점검 모델", "type": "text", "default": "claude-haiku-4-5"},
-    {"name": "project_budget_usd", "label": "프로젝트 전체 예산 USD (전체 시작이 이 한도 안에서만 진행)", "type": "decimal", "default": 3.0, "min": 0.01, "max": 20},
+    {"name": "project_budget_usd", "label": "프로젝트 전체 예산 USD (전체 시작이 이 한도 안에서만 진행)", "type": "decimal", "default": 10.0, "min": 0.01, "max": 20},
     {"name": "model_promptmaker", "label": "프롬프트 작가 모델", "type": "text", "default": "claude-sonnet-5"},
     {"name": "guidance_researcher", "label": "회사 조사 추가 지침 (비우면 없음)", "type": "textarea", "required": False},
     {"name": "guidance_matcher", "label": "매칭표 추가 지침 (비우면 없음)", "type": "textarea", "required": False},

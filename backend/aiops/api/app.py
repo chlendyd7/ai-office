@@ -946,7 +946,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         view = projects_from_intake(FromIntakeReq(office=OUTBOX_OFFICE, brief=req.brief, jd_text=req.jd_text, items=req.items, attach_library=True, intake_run_id=req.intake_run_id))
         pid = view["project"]["id"]
         try:
-            projects_update(pid, ProjectUpdateReq(settings={"mode": req.mode, "project_budget_usd": min(20.0, max(0.5, est))}))
+            projects_update(pid, ProjectUpdateReq(settings={"mode": req.mode, "project_budget_usd": min(20.0, max(office_or_400(OUTBOX_OFFICE).clean_settings({})["project_budget_usd"], est))}))
             started = pipeline_start(pid, PipelineReq(confirm_real=req.confirm_real))
         except BaseException:
             projects.delete_project(pid)  # no half-made application

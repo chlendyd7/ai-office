@@ -207,7 +207,7 @@ def test_the_plan_says_what_would_run_what_is_skipped_and_what_it_could_cost(tmp
     plan = c.get(f"/api/projects/{pid}/pipeline").json()
     assert [(s["key"], s["enabled"], s["will"]) for s in plan["steps"]] == [("company", True, "skip"), ("brief", False, "off"), ("research", False, "off"), ("matching", True, "run"), ("drafting", True, "run"), ("consistency", True, "skip")]
     assert "DART 인증키" in plan["steps"][0]["reason"]  # no key in the test environment: the free company step is skipped, not failed
-    assert "2문항" in plan["steps"][4]["reason"] and "2개 미만" in plan["steps"][5]["reason"] and plan["total_est_usd"] == 0 and plan["budget_usd"] == 3.0
+    assert "2문항" in plan["steps"][4]["reason"] and "2개 미만" in plan["steps"][5]["reason"] and plan["total_est_usd"] == 0 and plan["budget_usd"] == 10.0
     on = c.get(f"/api/projects/{pid}/pipeline", params={"steps": "research,matching"}).json()
     assert [(s["key"], s["enabled"]) for s in on["steps"]] == [("company", False), ("brief", False), ("research", True), ("matching", True), ("drafting", False), ("consistency", False)]
     assert c.get(f"/api/projects/{pid}/pipeline", params={"steps": "nope"}).status_code == 400
@@ -219,7 +219,7 @@ def test_a_real_run_must_be_confirmed_with_the_worst_case_and_the_budget(tmp_pat
     plan = c.get(f"/api/projects/{pid}/pipeline").json()
     assert plan["total_est_usd"] > 0.2 and plan["mode"] == "hchat"  # two questions at $0.1 each plus the matching
     r = c.post(f"/api/projects/{pid}/pipeline/start", json={})
-    assert r.status_code == 400 and "confirm_real" in r.json()["detail"] and "프로젝트 예산 $3.0" in r.json()["detail"] and c.get(f"/api/projects/{pid}").json()["pipeline"] is None
+    assert r.status_code == 400 and "confirm_real" in r.json()["detail"] and "프로젝트 예산 $10.0" in r.json()["detail"] and c.get(f"/api/projects/{pid}").json()["pipeline"] is None
 
 
 def test_a_project_that_cannot_start_and_a_pipeline_with_nothing_to_do_are_refused(tmp_path):

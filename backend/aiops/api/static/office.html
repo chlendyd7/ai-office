@@ -508,8 +508,7 @@ async function loadList(){
       <small>${r.score?r.score.total+'점':'채점 전'} · R${r.rounds} · ${r.tokens.toLocaleString()} tok · $${r.cost_usd.toFixed(4)}</small></div>`).join(''):'<div class="empty">실행 기록 없음</div>';
 }
 $('list').onclick=e=>{const el=e.target.closest('.item');if(!el)return;select(el.dataset.id,true);
-  const waiting=[...document.querySelectorAll('#list .item')].filter(x=>x.querySelector('.chip').textContent==='결정 대기').map(x=>x.dataset.id);
-  const i=waiting.indexOf(el.dataset.id);openResult(i>=0?waiting:[el.dataset.id],Math.max(i,0))};  // click = read what was made, on the spot
+  openProjectRun(el.dataset.id)};  // click = read what was made, on the spot
 
 async function loadDetail(){
   if(!cur||detailMode==='project')return;  // the project's own card is showing
@@ -598,7 +597,7 @@ function renderProject(){
 }
 $('pjlist').onclick=e=>{const el=e.target.closest('.item');if(!el)return;
   const p=pjs.find(x=>x.id===el.dataset.pj),w=p?waitingRuns(p):[];
-  if(e.target.closest('.chip')&&w.length)return openResult(w,0);  // the "결정 필요" tag goes straight to the writing, not to the project overview
+  if(e.target.closest('.chip')&&w.length)return openProjectRun(w[0],p);  // the "결정 필요" tag goes straight to the writing, not to the project overview
   curPj=el.dataset.pj;detailMode='project';loadProjects().catch(()=>{})};
 setInterval(()=>loadProjects().catch(()=>{}),5000);
 $('opsbtn').onclick=()=>openOps(cur);
@@ -635,8 +634,7 @@ $('detail').onclick=async e=>{
     catch(err){$('plerr').textContent=err.message}return}
   if(e.target.dataset.agents)return openFrame('/agents#'+encodeURIComponent(e.target.dataset.agents),'에이전트');
   if(e.target.dataset.pjopen)return openFrame('/projects#'+encodeURIComponent(e.target.dataset.pjopen),'프로젝트');
-  if(e.target.dataset.pjrun){const p=pjs.find(x=>x.id===curPj),w=p?waitingRuns(p):[e.target.dataset.pjrun];
-    select(e.target.dataset.pjrun,true);return openResult(w,Math.max(0,w.indexOf(e.target.dataset.pjrun)))}  // popup with the writing and the decision
+  if(e.target.dataset.pjrun){select(e.target.dataset.pjrun,true);return openProjectRun(e.target.dataset.pjrun,pjs.find(x=>x.id===curPj))}  // popup with the writing and the decision
   if(e.target.dataset.ops)return openOps(cur);
   const d=e.target.dataset.d;if(!d)return;
   const btns=$('detail').querySelectorAll('button');btns.forEach(b=>b.disabled=true);
@@ -660,6 +658,7 @@ function roundsHtml(R){
     if(ask.length||r.prev_blocked.length)b+=`<div class="rsec"><b>이 라운드가 고치려던 것</b>${r.prev_blocked.length?`<div class="dn">앞 라운드 막힘: ${r.prev_blocked.map(esc).join(', ')}</div>`:''}${ask.map(f=>`<div>• ${esc(f.name)} ${f.score}점 — ${esc(f.feedback)}</div>`).join('')}</div>`;
     if(ch)b+=`<div class="rsec"><b>바뀐 부분</b><div class="diff">${ch.parts.map(x=>x.op==='same'?`<span class="same">${esc(x.text)}</span>`:`<${x.op==='add'?'ins':'del'}>${esc(x.text)}</${x.op==='add'?'ins':'del'}>`).join(' ')}</div></div>`;
     else if(!i)b+=`<div class="rsec muted">첫 글 (비교할 앞 글 없음)</div>`;
+    if(r.draft)b+=`<details class="rsec full"><summary>이 라운드 글 전체 (${r.chars}자)</summary><div class="diff">${esc(r.draft)}</div></details>`;
     if(r.criteria.length)b+=`<div class="rsec"><b>심사</b>${r.criteria.map(c=>`<div>${c.score>=bar?'✓':'•'} ${esc(c.name)} ${c.score}점 — ${esc(c.feedback)}</div>`).join('')}</div>`;
     return`<details class="rd" data-r="${r.round}"${open?' open':''}><summary>${sum}</summary>${b}</details>`}).join('');
   return`<div class="rounds"><div class="rline"><b>루프</b> ${line} <span class="muted">· 통과 ${bar}점</span></div>${rows}</div>`;
@@ -667,6 +666,12 @@ function roundsHtml(R){
 const firstLine=t=>{const l=String(t||'').split(/\r?\n/).map(x=>x.trim()).find(Boolean)||'';return l.length>60?l.slice(0,60)+'…':l};
 const tidy=t=>String(t||'').replace(/^\s*#{1,6}\s.*\n+/,'').replace(/^\s*---\s*$/gm,'').replace(/\n{3,}/g,'\n\n').trim();  // the model's heading is not part of the letter
 const waitingRuns=p=>p.status.deliverables.filter(d=>d.state==='waiting'&&d.run_id).map(d=>d.run_id);
+const projectRunIds=p=>p.status.deliverables.filter(d=>d.run_id&&d.state!=='todo').map(d=>d.run_id);  // every answer of one project, in question order
+function openProjectRun(runId,p){  // the popup holds ONE project: its arrows walk that project's answers; switching projects happens on the main screen
+  p=p||pjs.find(x=>projectRunIds(x).includes(runId));
+  if(!p)return openResult([runId],0);
+  const ids=projectRunIds(p);openResult(ids,Math.max(0,ids.indexOf(runId)));
+}
 async function renderResult(){
   clearTimeout(rtimer);
   const id=rids[rix];if(!id)return;
@@ -674,7 +679,7 @@ async function renderResult(){
   if(id!==rids[rix]||$('rmodal').hidden)return;
   const sc=v.score,step=v.stop_reason==='step',typing=document.activeElement&&document.activeElement.id==='rcomment';
   $('rtitle').textContent=firstLine(v.job||v.workflow);
-  $('rprev').hidden=$('rnext').hidden=rids.length<2;$('rpos').textContent=rids.length>1?`${rix+1}/${rids.length}`:'';
+  $('rprev').hidden=$('rnext').hidden=rids.length<2;$('rprev').title='이 프로젝트의 앞 문항';$('rnext').title='이 프로젝트의 다음 문항';$('rpos').textContent=rids.length>1?`${rix+1}/${rids.length}`:'';
   const text=tidy(v.result);
   let h=`<div class="rmeta"><span class="chip" style="--c:${SCOL[v.status]}">${STATUS[v.status]||v.status}</span>${sc?`<span><b>${sc.total}</b>점 (기준 ${sc.pass_score})</span>`:''}<span>${v.rounds}라운드</span><span>$${v.usage.cost_usd.toFixed(3)}</span></div>
     <div class="rq" title="${esc(v.question)}">${esc(firstLine(v.question))}</div>`;
@@ -702,7 +707,7 @@ $('rbody').onclick=async e=>{const d=e.target.dataset.rd;if(!d)return;
   catch(err){renderResult().then(()=>{if($('rerr'))$('rerr').textContent=err.message})}};
 addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('rmodal').hidden){e.stopPropagation();closeResult()}},true);
 $('sPend').closest('.stat').style.cursor='pointer';$('sPend').closest('.stat').title='결정 대기 중인 글 보기';
-$('sPend').closest('.stat').onclick=async()=>{try{const runs=await api('/api/office/runs');openResult(runs.filter(r=>r.status==='awaiting_approval').map(r=>r.run_id))}catch(e){}};
+$('sPend').closest('.stat').onclick=async()=>{try{const runs=await api('/api/office/runs'),t=runs.slice().reverse().find(r=>r.status==='awaiting_approval');if(t)openProjectRun(t.run_id)}catch(e){}};  // the oldest waiting answer, with its project's other answers one arrow away
 
 function refresh(){loadList().catch(()=>{});loadDetail().catch(()=>{});loadQueue().catch(()=>{})}
 

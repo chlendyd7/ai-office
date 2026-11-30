@@ -160,7 +160,7 @@ def test_a_real_send_carries_the_estimate_into_the_project_budget(tmp_path):
     body["items"] = [{"title": f"문항 {i}을 서술하시오", "spec": {"max_chars": 500}} for i in range(1, 8)]  # seven questions: worst case $3.5 + 0.3 = 3.8
     out = c.post("/api/outbox/send", json=body).json()
     v = c.get(f"/api/projects/{out['project_id']}").json()
-    assert out["est_usd"] == 3.8 and v["settings"]["project_budget_usd"] == 3.8 and v["settings"]["mode"] == "hchat"  # a long application is not stopped by the default project budget
+    assert out["est_usd"] == 3.8 and v["settings"]["project_budget_usd"] == 10.0 and v["settings"]["mode"] == "hchat"  # the project budget is the $10 ceiling; the estimate (3.8) is only what the steps' own caps add up to
 
 
 @pytest.mark.parametrize("change,msg", [({"items": []}, "하나 이상 넣어 주세요"), ({"jd_text": "  "}, "공고 내용이 비어"), ({"brief": {"company": "", "role": "x"}}, "company")])  # (the first is the outbox's own refusal, not the pipeline's later one)
@@ -203,3 +203,12 @@ def test_a_failure_while_starting_leaves_no_half_made_application(tmp_path, monk
 def test_the_send_page_exists_and_is_never_cached(tmp_path):
     r = make(tmp_path).get("/send")
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+
+
+def test_a_huge_application_raises_the_project_budget_above_the_ceiling_but_never_past_20(tmp_path):
+    c = make(tmp_path)
+    add_material(c)
+    body = send_body(mode="hchat", confirm_real=True)
+    body["items"] = [{"title": f"문항 {i}을 서술하시오", "spec": {"max_chars": 500}} for i in range(1, 23)]  # 22 x 0.5 + 0.3 = 11.3 > the $10 ceiling
+    out = c.post("/api/outbox/send", json=body).json()
+    assert out["est_usd"] == 11.3 and c.get(f"/api/projects/{out['project_id']}").json()["settings"]["project_budget_usd"] == 11.3
