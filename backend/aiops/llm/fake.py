@@ -37,6 +37,16 @@ class FakeLLM:
                       "use": "지원동기"} for s in (meta.get("sources") or [])[:2]]
             text = json.dumps({"items": picks}, ensure_ascii=False)
             return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text))
+        if purpose == "qplan":  # one card per question built from words really in the question, the first material and the first brief item (so a free run exercises the whole path)
+            first_e = " ".join(next(iter(meta.get("evidence") or [{"text": ""}]))["text"].split())[:30]
+            first_b = (meta.get("items") or [{}])[0].get("id")
+            cards = [{"id": q["id"], "intent": f"이 문항이 묻는 것 (가짜 분석): {q['text'][:20]}", "kind": "지원동기",
+                      "asks": [{"ask": "문항의 요구 (가짜)", "quote": " ".join(q["text"].split())[:10]}], "plan": ["1문단: 경험 (가짜)", "2문단: 직무 연결 (가짜)"],
+                      "materials": [{"src": "e1", "quote": first_e, "why": "가짜 이유"}] if first_e else [],
+                      "company": [{"item": first_b, "how": "회사 이야기를 이 문항에 녹임 (가짜)"}] if first_b else [], "lookup": [f"{q['text'][:10]} 관련 회사 동향 (가짜)"]}
+                     for q in meta.get("questions") or []]
+            text = json.dumps({"questions": cards}, ensure_ascii=False)
+            return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text))
         if purpose == "intake" and meta.get("text"):  # pasted text: "회사: x", "직무: y" and numbered lines "1. 문항 (800자 이내)" are read as they are written
             text = meta["text"]
             line = lambda key: next((l.split(":", 1)[1].strip() for l in text.splitlines() if l.strip().startswith(key + ":")), None)

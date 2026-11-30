@@ -84,8 +84,23 @@ textarea{width:100%;min-height:64px;resize:vertical;margin-top:12px;background:v
 #mframe{flex:1;border:0;background:var(--bg)}
 #rmodal{position:fixed;inset:0;background:rgba(5,4,10,.72);display:flex;align-items:center;justify-content:center;z-index:60}
 #rmodal[hidden]{display:none}
-#rmodal .rbox{width:min(780px,95vw);max-height:90vh;background:var(--panel);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;overflow:hidden}
-#rmodal .rbody{padding:14px 18px;overflow:auto}
+#rmodal .rbox{width:min(1320px,97vw);height:92vh;background:var(--panel);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;overflow:hidden}
+#rmodal .rbody{padding:0;overflow:hidden;flex:1;min-height:0}
+#rmodal .rgrid{display:grid;grid-template-columns:200px minmax(300px,.85fr) minmax(0,1.25fr);height:100%}
+#rmodal .rgrid>*{overflow:auto;padding:14px 16px;min-height:0}
+#rmodal .rrail{border-right:1px solid var(--line);display:flex;flex-direction:column;gap:6px;align-content:flex-start}
+#rmodal .rplan{border-right:1px solid var(--line);font-size:13px}
+#rmodal .rplan h3{margin:0 0 8px;font-size:13px}
+#rmodal .kv{margin:0 0 12px;line-height:1.7}#rmodal .kv>b{display:block;color:var(--dim);font-size:11px;letter-spacing:.04em;margin-bottom:2px}
+#rmodal .kv ul,#rmodal .kv ol{margin:0;padding-left:18px}
+#rmodal .kv q{color:var(--fg);quotes:none}#rmodal .kv q::before{content:'“'}#rmodal .kv q::after{content:'”'}
+#rmodal .kv .src{color:var(--dim);font-size:12px}#rmodal .kv a{color:var(--acc)}
+#rmodal .kv .how{color:var(--dim)}
+#rmodal .look{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:0 9px;margin:2px 4px 2px 0;font-size:12px}
+#rmodal .qhint{font-size:11px;color:var(--dim);border-top:1px solid var(--line);padding-top:8px;margin-top:6px}
+#rmodal .qchip{display:block;text-align:left;width:100%;padding:7px 10px;white-space:normal;font-size:12px;line-height:1.45}
+#rmodal .qchip small{display:block;color:var(--dim);font-size:11px;margin-top:2px}
+@media(max-width:1000px){#rmodal .rbody{overflow:auto}#rmodal .rgrid{grid-template-columns:1fr;height:auto}#rmodal .rgrid>*{overflow:visible;border-right:0}#rmodal .rrail{flex-direction:row;flex-wrap:wrap}#rmodal .qchip{width:auto}}
 #rmodal .mhead button,#rmodal #rpos{white-space:nowrap}#rmodal .mhead b{min-width:0}
 #rmodal .rounds{margin-top:12px;border-top:1px solid var(--line);padding-top:10px;font-size:13px}
 #rmodal .rline{margin-bottom:6px;line-height:1.7}
@@ -105,7 +120,7 @@ textarea{width:100%;min-height:64px;resize:vertical;margin-top:12px;background:v
 #rmodal .result del{background:#4d2430;color:#ffb3bd;padding:1px 3px;border-radius:3px}
 #rmodal .mhead button:disabled{opacity:.35;cursor:default}
 #rmodal .rq{color:var(--dim);font-size:13px;margin:2px 0 10px}
-#rmodal .result{max-height:48vh}
+#rmodal .result{max-height:none}
 #rmodal .rmeta{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;color:var(--dim);font-size:13px;margin-bottom:8px}
 #rmodal .rmeta b{color:var(--fg)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -650,6 +665,22 @@ $('detail').onclick=async e=>{
 };
 /* popup: what was made, read and decided on the spot (no hunting for it in the pane below the canvas) */
 let rids=[],rix=0,rtimer=0,openR=new Set(),rtouched=false,rver=null,rrounds=[];  // rver: the round being looked at (null = the made, latest one)
+/* how this question is understood and how the company is carried into it (the plan of the question; quotes in it were checked by the server) */
+const safeUrl=u=>/^https?:\/\//.test(u||'')?u:'';
+function planHtml(Q,d){
+  const card=Q&&Q.cards&&d?Q.cards[d.id]:null;
+  if(!Q||Q.state!=='done')return`<h3>문항 분석</h3><div class="empty">${Q?'이 프로젝트의 문항 분석이 아직 없습니다. 전체 시작 때 만들어집니다.':'프로젝트 밖의 실행이라 문항 분석이 없습니다.'}</div>`;
+  if(!card)return`<h3>문항 분석</h3><div class="empty">이 문항의 분석이 없습니다 (모델이 빠뜨렸거나 확인된 내용이 없었습니다).</div>`;
+  const stale=Q.stale?'<div class="note" style="margin:0 0 10px">문항·공고·자료가 바뀌어 이 분석은 낡았습니다. 전체 시작 때 다시 만듭니다.</div>':'';
+  return`<h3>문항 분석 <span class="chip" style="--c:var(--acc)">${esc(card.kind)}</span></h3>${stale}
+    ${card.intent?`<div class="kv"><b>무엇을 묻나 (제안)</b>${esc(card.intent)}</div>`:''}
+    ${card.asks.length?`<div class="kv"><b>빠짐없이 답할 것</b><ul>${card.asks.map(a=>`<li>${esc(a.ask)} <span class="src">— 문항 속 <q>${esc(a.quote)}</q></span></li>`).join('')}</ul></div>`:''}
+    ${card.plan.length?`<div class="kv"><b>글 구조 (제안)</b><ol>${card.plan.map(x=>`<li>${esc(x)}</li>`).join('')}</ol></div>`:''}
+    ${card.materials.length?`<div class="kv"><b>내 경험 후보 (내 자료의 원문)</b><ul>${card.materials.map(m=>`<li><q>${esc(m.quote)}</q> <span class="src">— ${esc(m.name)}</span>${m.why?`<div class="how">${esc(m.why)}</div>`:''}</li>`).join('')}</ul></div>`:''}
+    ${card.company.length?`<div class="kv"><b>회사 이야기를 어떻게 가져갈까</b><ul>${card.company.map(c=>`<li><q>${esc(c.quote)}</q> <span class="src">— ${safeUrl(c.url)?`<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.source)}</a>`:esc(c.source)}</span>${c.how?`<div class="how">→ ${esc(c.how)} (제안)</div>`:''}</li>`).join('')}</ul></div>`:'<div class="kv"><b>회사 이야기</b><span class="how">이 문항에 가져갈 회사 이야기는 고르지 않았습니다.</span></div>'}
+    ${card.lookup.length?`<div class="kv"><b>더 알아볼 것</b>${card.lookup.map(x=>`<span class="look">${esc(x)}</span>`).join('')}</div>`:''}
+    <div class="qhint">따옴표 안은 문항·내 자료·회사 자료의 원문에서 서버가 확인한 것입니다. '제안' 표시와 이유 문장은 모델이 쓴 것입니다.</div>`;
+}
 /* what each pass of the loop did: its score, what the pass before asked for, and what changed (the diff is computed by the server, not by a model) */
 const delta=(a,b)=>a==null||b==null?'':b>a?` <span class="up">▲${(b-a).toFixed(1)}</span>`:b<a?` <span class="dn">▼${(a-b).toFixed(1)}</span>`:' =';
 function roundsHtml(R){
@@ -682,7 +713,9 @@ function openProjectRun(runId,p){  // the popup holds ONE project: its arrows wa
 async function renderResult(){
   clearTimeout(rtimer);
   const id=rids[rix];if(!id)return;
-  let v,R=null;try{[v,R]=await Promise.all([api(`/api/office/runs/${encodeURIComponent(id)}`),api(`/api/office/runs/${encodeURIComponent(id)}/rounds`).catch(()=>null)])}catch(e){$('rbody').innerHTML=`<div class="errtxt">${esc(e.message)}</div>`;return}
+  const pj=pjs.find(x=>projectRunIds(x).includes(id));  // the project this answer belongs to (null for a run outside any project)
+  let v,R=null,Q=null;try{[v,R,Q]=await Promise.all([api(`/api/office/runs/${encodeURIComponent(id)}`),api(`/api/office/runs/${encodeURIComponent(id)}/rounds`).catch(()=>null),
+    pj?api(`/api/projects/${encodeURIComponent(pj.id)}/questions`).catch(()=>null):null])}catch(e){$('rbody').innerHTML=`<div class="errtxt">${esc(e.message)}</div>`;return}
   if(id!==rids[rix]||$('rmodal').hidden)return;
   const sc=v.score,step=v.stop_reason==='step',typing=document.activeElement&&document.activeElement.id==='rcomment';
   $('rtitle').textContent=firstLine(v.job||v.workflow);
@@ -695,8 +728,7 @@ async function renderResult(){
   $('rprev').title='앞 라운드의 글';$('rnext').title='뒤 라운드의 글 (끝까지 가면 만들어진 글)';
   $('rpos').textContent=rrounds.length>1?`R${cur}/${last} · ${old?'이전 글':'만들어진 글'}`:'';
   const text=tidy(v.result),viewed=old?rrounds.find(r=>r.round===cur):null;
-  let h=rids.length>1?`<div class="rqs">${rids.map((_,i)=>`<button class="qchip${i===rix?' on':''}" data-q="${i}">문항 ${i+1}</button>`).join('')}</div>`:'';
-  h+=`<div class="rmeta"><span class="chip" style="--c:${SCOL[v.status]}">${STATUS[v.status]||v.status}</span>${sc?`<span><b>${sc.total}</b>점 (기준 ${sc.pass_score})</span>`:''}<span>${v.rounds}라운드</span><span>$${v.usage.cost_usd.toFixed(3)}</span></div>
+  let h=`<div class="rmeta"><span class="chip" style="--c:${SCOL[v.status]}">${STATUS[v.status]||v.status}</span>${sc?`<span><b>${sc.total}</b>점 (기준 ${sc.pass_score})</span>`:''}<span>${v.rounds}라운드</span><span>$${v.usage.cost_usd.toFixed(3)}</span></div>
     <div class="rq" title="${esc(v.question)}">${esc(firstLine(v.question))}</div>`;
   if(viewed&&viewed.vs_final)h+=`<div class="cmp">R${cur} → 만들어진 글(R${last}) 비교 · <span class="dn">빨강</span> = 이 글에만 있던 것(만들어진 글에서 빠짐) · <span class="up">초록</span> = 만들어진 글에서 새로 생긴 것</div>
     <div class="result" id="rtext" data-plain="${esc(tidy(viewed.draft))}">${viewed.vs_final.parts.map(x=>x.op==='same'?`<span class="same">${esc(x.text)}</span>`:`<${x.op==='add'?'ins':'del'}>${esc(x.text)}</${x.op==='add'?'ins':'del'}>`).join(' ')}</div>`;
@@ -708,7 +740,13 @@ async function renderResult(){
     <textarea id="rcomment" placeholder="수정 요청 / 반려 사유 (선택)"></textarea>
     <div class="btns">${step?'<button class="go" data-rd="continue">계속</button>':''}<button class="ok" data-rd="approve">승인</button>${step?'':'<button class="warn" data-rd="revise">수정 요청</button>'}<button class="bad" data-rd="reject">반려</button></div><div id="rerr" class="errtxt"></div>`;
   }
-  if(typing){const c=$('rcomment').value;$('rbody').innerHTML=h;if($('rcomment'))$('rcomment').value=c}else $('rbody').innerHTML=h;
+  const dl=pj?pj.status.deliverables.find(d=>d.run_id===id):null;
+  const rail=rids.map((rid,i)=>{const d=pj?pj.status.deliverables.find(x=>x.run_id===rid):null;
+    return `<button class="qchip${i===rix?' on':''}" data-q="${i}">문항 ${i+1}${d?` · ${esc(QST[d.state]||d.state)}`:''}<small>${esc(firstLine(d?d.title:'').slice(0,34))}</small></button>`}).join('');
+  const page=`<div class="rgrid"><nav class="rrail">${rail}</nav><section class="rplan">${planHtml(Q,dl)}</section><section class="rwork">${h}</section></div>`;
+  const keep=['.rplan','.rwork'].map(sel=>{const e=$('rbody').querySelector(sel);return e?e.scrollTop:0});
+  if(typing){const c=$('rcomment').value;$('rbody').innerHTML=page;if($('rcomment'))$('rcomment').value=c}else $('rbody').innerHTML=page;
+  ['.rplan','.rwork'].forEach((sel,i)=>{const e=$('rbody').querySelector(sel);if(e)e.scrollTop=keep[i]});  // a refresh while it is being written must not throw the reader back to the top
   if(v.status==='running')rtimer=setTimeout(renderResult,2000);
 }
 $('rbody').addEventListener('toggle',e=>{const d=e.target.closest('details.rd');if(!d)return;rtouched=true;const n=+d.dataset.r;if(d.open)openR.add(n);else openR.delete(n)},true);

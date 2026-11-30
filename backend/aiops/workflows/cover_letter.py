@@ -7,6 +7,7 @@ from langgraph.graph import END, START, StateGraph
 
 from ..core.evidence import format_evidence
 from ..core.factcheck import describe, find_unsupported
+from ..core import qplan as qplan_mod
 from ..core.jsonx import extract_json
 from ..core.metered import BudgetExceeded
 from .base import BUDGET_EXCEEDED, MAX_ROUNDS, PASSED, STEP, PassContext, check_template, clean_fields, count_chars, render
@@ -161,7 +162,7 @@ def _avoid_text(inp: dict) -> str:
 
 
 def _context_values(inp: dict) -> dict:
-    guidance = (f"[작성 지침] {inp['guidance']}\n" if inp.get("guidance") else "") + _avoid_text(inp)
+    guidance = (f"[작성 지침] {inp['guidance']}\n" if inp.get("guidance") else "") + _avoid_text(inp) + qplan_mod.writer_block(inp.get("plan"))
     return {"company": inp.get("company", ""), "jd": inp.get("jd") or "(직무 설명 없음)",
             "evidence": format_evidence(inp["evidence"]) if _grounded(inp) else "", "guidance": guidance}
 
@@ -183,7 +184,7 @@ def _reviewer_prompt(inp: dict, draft: str, rubric, template: str | None = None,
     rb = "\n".join(f"- {c.name} (가중치 {c.weight}): {c.description}" for c in rubric)
     values = {"job": inp.get("job", ""), "question": inp.get("question", ""), "rubric": rb, "draft": draft, **_context_values(inp)}
     return (render(template or (REVIEWER_TEMPLATE_EV if grounded else REVIEWER_TEMPLATE), values).rstrip("\n") + "\n"
-            + (BRIEF_NOTE_REVIEWER if grounded and _has_brief(inp) else "") + _length_note(inp, draft) + extra_note + REVIEWER_FORMAT)
+            + (BRIEF_NOTE_REVIEWER if grounded and _has_brief(inp) else "") + qplan_mod.reviewer_block(inp.get("plan")) + _length_note(inp, draft) + extra_note + REVIEWER_FORMAT)
 
 
 def _allowed_texts(inp: dict, human_comments: list[str]) -> list[str]:

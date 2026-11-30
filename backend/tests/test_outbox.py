@@ -110,7 +110,7 @@ def test_the_outbox_says_whether_there_is_material_to_write_from(tmp_path):
     c = make(tmp_path)
     first = c.get("/api/outbox").json()
     assert (first["office"], first["materials"], first["ready"]) == ("career", {"verified": 0, "unverified": 0}, False)
-    assert first["cost"] == {"fake": {"base": 0.0, "per_item": 0.0}, "hchat": {"base": 0.3, "per_item": 0.5}}  # matching 0.05 + brief 0.1 + search 0.15; $0.5 per question
+    assert first["cost"] == {"fake": {"base": 0.0, "per_item": 0.0}, "hchat": {"base": 0.45, "per_item": 0.5}}  # matching 0.05 + brief 0.1 + analysis 0.15 + search 0.15; $0.5 per question
     add_material(c)
     assert c.get("/api/outbox").json()["ready"] is True and c.get("/api/outbox").json()["materials"]["verified"] == 1
 
@@ -133,7 +133,7 @@ def test_a_real_read_must_be_confirmed_with_the_estimate_and_the_estimate_is_the
     assert r.status_code == 400 and "confirm_real" in r.json()["detail"] and "최악 약 $" in r.json()["detail"]
     add_material(c)
     s = c.post("/api/outbox/send", json=send_body(mode="hchat"))
-    assert s.status_code == 400 and "confirm_real" in s.json()["detail"] and "최대 약 $1.3" in s.json()["detail"]  # 2 questions x $0.5 + matching 0.05 + brief 0.1 + search 0.15
+    assert s.status_code == 400 and "confirm_real" in s.json()["detail"] and "최대 약 $1.45" in s.json()["detail"]  # 2 questions x $0.5 + matching 0.05 + brief 0.1 + search 0.15
     assert c.get("/api/projects").json() == []
 
 
@@ -157,10 +157,10 @@ def test_a_real_send_carries_the_estimate_into_the_project_budget(tmp_path):
     c = make(tmp_path)
     add_material(c)
     body = send_body(mode="hchat", confirm_real=True)
-    body["items"] = [{"title": f"문항 {i}을 서술하시오", "spec": {"max_chars": 500}} for i in range(1, 8)]  # seven questions: worst case $3.5 + 0.3 = 3.8
+    body["items"] = [{"title": f"문항 {i}을 서술하시오", "spec": {"max_chars": 500}} for i in range(1, 8)]  # seven questions: worst case $3.5 + 0.45 = 3.95
     out = c.post("/api/outbox/send", json=body).json()
     v = c.get(f"/api/projects/{out['project_id']}").json()
-    assert out["est_usd"] == 3.8 and v["settings"]["project_budget_usd"] == 10.0 and v["settings"]["mode"] == "hchat"  # the project budget is the $10 ceiling; the estimate (3.8) is only what the steps' own caps add up to
+    assert out["est_usd"] == 3.95 and v["settings"]["project_budget_usd"] == 10.0 and v["settings"]["mode"] == "hchat"  # the project budget is the $10 ceiling; the estimate (3.95) is only what the steps' own caps add up to
 
 
 @pytest.mark.parametrize("change,msg", [({"items": []}, "하나 이상 넣어 주세요"), ({"jd_text": "  "}, "공고 내용이 비어"), ({"brief": {"company": "", "role": "x"}}, "company")])  # (the first is the outbox's own refusal, not the pipeline's later one)
@@ -209,6 +209,6 @@ def test_a_huge_application_raises_the_project_budget_above_the_ceiling_but_neve
     c = make(tmp_path)
     add_material(c)
     body = send_body(mode="hchat", confirm_real=True)
-    body["items"] = [{"title": f"문항 {i}을 서술하시오", "spec": {"max_chars": 500}} for i in range(1, 23)]  # 22 x 0.5 + 0.3 = 11.3 > the $10 ceiling
+    body["items"] = [{"title": f"문항 {i}을 서술하시오", "spec": {"max_chars": 500}} for i in range(1, 23)]  # 22 x 0.5 + 0.45 = 11.45 > the $10 ceiling
     out = c.post("/api/outbox/send", json=body).json()
-    assert out["est_usd"] == 11.3 and c.get(f"/api/projects/{out['project_id']}").json()["settings"]["project_budget_usd"] == 11.3
+    assert out["est_usd"] == 11.45 and c.get(f"/api/projects/{out['project_id']}").json()["settings"]["project_budget_usd"] == 11.45

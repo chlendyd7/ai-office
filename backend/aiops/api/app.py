@@ -22,7 +22,7 @@ from ..core.convert import DEFAULT_MAX_COST_USD, DEFAULT_MODEL, convert, estimat
 from ..core.extract import ExtractError, analyze, bad_pages, check_length, ok_text, skip_warnings
 from ..core.jobqueue import JobQueue, Worker
 from ..core.library import Library, parse_import
-from ..core import companybrief as brief_mod, consistency as consistency_mod, customstep as customstep_mod, dart as dart_mod, intake as intake_mod, matching as matching_mod, pipeline as pipeline_mod, promptmaker as promptmaker_mod
+from ..core import companybrief as brief_mod, consistency as consistency_mod, customstep as customstep_mod, dart as dart_mod, intake as intake_mod, matching as matching_mod, pipeline as pipeline_mod, promptmaker as promptmaker_mod, qplan as qplan_mod
 from ..core.pricing import load_prices, read_pricing_file
 from ..core.projects import Projects
 from ..core.research import estimate_max_usd as estimate_research_usd, research
@@ -37,7 +37,7 @@ from ..workflows import REGISTRY
 BACKEND = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).parent / "static"
 PRICING_FILE = BACKEND / "pricing.json"
-INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline", "promptmaker", "custom", "brief"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
+INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline", "promptmaker", "custom", "brief", "analyze"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
 
 
 class StartReq(BaseModel):
@@ -751,10 +751,11 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         ds, rs = projects.list_deliverables(project_id), projects.list_project_resources(project_id)
         office = office_or_400(p["office"])
         runs: dict[str, list[dict]] = {}
-        table, cost, plrun, creport, texts, bref = None, 0.0, None, None, {}, None
+        table, cost, plrun, creport, texts, bref, pref = None, 0.0, None, None, {}, None, None
         for rid in store.runs_with("project_id", project_id):  # newest first
             ev = store.read(rid)
             bref = bref or brief_mod.brief_of(ev)
+            pref = pref or qplan_mod.plan_of(ev)
             table = table or matching_mod.matching_of(ev)  # the newest successful match is the project's current table
             plrun = plrun or pipeline_mod.pipeline_of(ev)
             creport = creport or consistency_mod.consistency_of(ev)
@@ -786,12 +787,15 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             if dart_rs else {"state": "none"}
         brief_rs = [r for r in own if r["source_type"] == "brief"]
         brief = {"state": "done", **bref, "stale": bref["inputs_hash"] != brief_mod.inputs_hash(*brief_inputs(p, office)), "resource_id": brief_rs[0]["id"] if brief_rs else ""} if bref else {"state": "none"}
+        qplan = {"state": "none"}
+        if pref:  # the plan of each question; out of date when the questions, the posting, my material or the company brief changed since
+            qplan = {"state": "done", **pref, "stale": pref["inputs_hash"] != qplan_mod.inputs_hash(*plan_inputs(p, office, (bref or {}).get("items", [])))}
         answers = [{"id": d["id"], "title": d["title"], "text": d["final_content"] or texts.get(d["id"], "")} for d in ds]
         answers = [a for a in answers if a["text"].strip()]
         consistency = {**creport, "stale": consistency_mod.is_stale(creport["inputs"], consistency_mod.inputs_of(answers))} if creport else None
         pipeline = {**plrun, "active": project_id in pipelines} if plrun else None
         return {"project": p, "deliverables": ds, "resources": rs, "runs": runs, "settings": office.clean_settings(p["settings"]), "readiness": ready,
-                "matching": matching, "research": research, "company": company, "brief": brief, "cost_usd": round(cost, 6), "consistency": consistency, "pipeline": pipeline, "custom_pending": custom_pending, "_answers": answers}
+                "matching": matching, "research": research, "company": company, "brief": brief, "qplan": qplan, "cost_usd": round(cost, 6), "consistency": consistency, "pipeline": pipeline, "custom_pending": custom_pending, "_answers": answers}
 
     def project_view(project_id: str) -> dict:
         view = project_facts(project_id)
@@ -806,6 +810,14 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         full = lambda rows: [projects.library.get_resource(r["id"]) for r in rows]
         return (full([r for r in rs if r["role"] == office.match_jd_role]),
                 full([r for r in rs if r["role"] == office.match_evidence_role and r["source_type"] != "answers"]))
+
+    def plan_inputs(p: dict, office, brief_items: list[dict]) -> tuple:
+        """What the question plan is made from: (company, role, job description, questions, my verified material, the company brief's picks)."""
+        subject = office.research_subject(p) if office.research_subject else {}
+        jd_rs, ev_rs = match_material(p, office)
+        qs = [{"id": d["id"], "title": d["title"], "spec": d["spec"]} for d in projects.list_deliverables(p["id"])]
+        ev = [r for r in ev_rs if r.get("review_status") == "verified"]
+        return (subject.get("company") or "").strip(), (subject.get("role") or "").strip(), matching_mod.jd_text(jd_rs), qs, ev, brief_items
 
     def brief_inputs(p: dict, office) -> tuple:
         """What a company brief is made from, apart from the web: (company, role, job description, DART facts, DART business description)."""
@@ -897,7 +909,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         if mode != "hchat":
             return {"base": 0.0, "per_item": 0.0}
         st = office_or_400(OUTBOX_OFFICE).clean_settings({})
-        return {"base": round(st["matching_budget_usd"] + st["brief_budget_usd"] + st["research_budget_usd"], 4), "per_item": st["budget_usd"]}
+        return {"base": round(st["matching_budget_usd"] + st["brief_budget_usd"] + st["analyst_budget_usd"] + st["research_budget_usd"], 4), "per_item": st["budget_usd"]}
 
     def outbox_estimate(n_items: int, mode: str) -> float:
         """The most a started application can spend: the caps of its steps added up."""
@@ -1029,6 +1041,9 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         workflow = clean(office.kind, d["kind"])["workflow"]
         taken = [a for a in project_facts(project_id)["_answers"] if a["id"] != deliverable_id] if settings["spread_material"] else []  # the other answers, so the material is spread over the questions
         inp = clean(office.input_for, p, d, clean(projects.snapshot_inputs, project_id), taken)
+        card = (project_facts(project_id)["qplan"].get("cards") or {}).get(deliverable_id)
+        if card and card["title"] == d["title"]:  # a plan made for another wording of the question is not this question's plan
+            inp["plan"] = card
         overrides = office.overrides_for(settings)
         refs = {role: settings[f"prompt_{role}"] for role in ("writer", "reviewer") if settings.get(f"prompt_{role}")}
         refs.update(prompt_refs or {})  # for this one run: try these prompts next to the project's
@@ -1151,6 +1166,38 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         """The project's current brief with each pick's quotation, source and the model's reasons (for a person to read), or {"state": "none"}. Asks nobody."""
         project_or_404(project_id)
         return project_facts(project_id)["brief"]
+
+    def plan_estimate(st: dict, args: tuple) -> float:
+        company, role, jd, qs, ev, items = args
+        return qplan_mod.estimate_max_usd(st["model_analyst"], qplan_mod.prepare(company, role, jd, qs, ev, items)[0], eng.prices)
+
+    @app.post("/api/projects/{project_id}/questions/plan")
+    def project_questions_plan(project_id: str, req: ResearchReq):
+        """For each question: what it asks, which of my experiences suit it, which company facts to bring and how, and what is still worth looking
+        up. A model proposes; the code keeps only what it can check word for word (core/qplan.py)."""
+        p = project_or_404(project_id)
+        office = office_or_400(p["office"])
+        if not office.research_subject or not office.match_jd_role:
+            raise HTTPException(400, f"office {office.key!r} does not analyse questions")
+        args = plan_inputs(p, office, project_facts(project_id)["brief"].get("items", []))
+        if not args[3]:
+            raise HTTPException(400, "문항이 없습니다")
+        st = clean(office.clean_settings, p["settings"])
+        if st["mode"] == "hchat" and not req.confirm_real:
+            raise HTTPException(400, f"실제 호출은 비용이 듭니다 (문항 {len(args[3])}개 분석, 모델 {st['model_analyst']}, 최악 약 ${plan_estimate(st, args)}). confirm_real=true 로 확인해 주세요")
+        company, role, jd, qs, ev, items = args
+        try:
+            out = qplan_mod.make(store=store, llm_factory=eng.llm_factory, prices=eng.prices, company=company, role=role, jd=jd, questions=qs, evidence=ev, brief_items=items,
+                                 ihash=qplan_mod.inputs_hash(*args), model=st["model_analyst"], mode=st["mode"], budget_usd=st["analyst_budget_usd"], link={"project_id": project_id})
+        except qplan_mod.PlanError as e:
+            raise HTTPException(400, str(e))
+        return {"run_id": out["run_id"], "cards": len(out["cards"]), "dropped": out["dropped"], "warnings": out["warnings"], "cost_usd": out["cost_usd"]}
+
+    @app.get("/api/projects/{project_id}/questions")
+    def project_questions(project_id: str):
+        """The plan of every question (cards keyed by question id, each with its checked quotations), or {"state": "none"}. Asks nobody."""
+        project_or_404(project_id)
+        return project_facts(project_id)["qplan"]
 
     @app.post("/api/projects/{project_id}/matching")
     def project_matching(project_id: str, req: ResearchReq):
@@ -1323,6 +1370,29 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 return {"outcome": "skipped", "note": str(e.detail)}
             return {"outcome": "done", "note": f"직무에 맞는 회사 이야기 {out['items']}개 (인용 확인됨)"}
 
+        def analyze_args():
+            return plan_inputs(p, office, project_facts(pid)["brief"].get("items", []))
+
+        def analyze_plan():
+            args = analyze_args()
+            if not args[3]:
+                return {"will": "skip", "reason": "문항이 없음", "est_usd": 0.0}
+            q = project_facts(pid)["qplan"]
+            if q["state"] == "done" and not q["stale"]:
+                return {"will": "skip", "reason": "문항 분석이 이미 있음 (문항·공고·자료가 그대로)", "est_usd": 0.0}
+            return {"will": "run", "reason": "", "est_usd": usd(plan_estimate(st, args))}
+
+        def analyze_fn(ctx):
+            pl = analyze_plan()
+            if pl["will"] == "skip":
+                return {"outcome": "skipped", "note": pl["reason"]}
+            ctx.guard(pl["est_usd"], "문항 분석")
+            try:
+                out = project_questions_plan(pid, ResearchReq(confirm_real=True))
+            except HTTPException as e:  # a help, not a gate: the questions are written without it
+                return {"outcome": "skipped", "note": str(e.detail)}
+            return {"outcome": "done", "note": f"문항 {out['cards']}개 분석 (인용 확인됨)"}
+
         def research_plan():
             if project_facts(pid)["research"] != "none":
                 return {"will": "skip", "reason": "조사 글이 이미 있음", "est_usd": 0.0}
@@ -1393,7 +1463,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                         model=st["model_checker"], mode=st["mode"], link={"project_id": pid}, guidance=st.get("guidance_checker", ""))
             return {"outcome": "done", "note": f"겹치거나 어긋나는 곳 {len(out['issues'])}개"}
 
-        impls = {"company": {"plan": company_plan, "fn": company_fn}, "brief": {"plan": brief_plan, "fn": brief_fn}, "research": {"plan": research_plan, "fn": research_fn}, "matching": {"plan": matching_plan, "fn": matching_fn},
+        impls = {"company": {"plan": company_plan, "fn": company_fn}, "brief": {"plan": brief_plan, "fn": brief_fn}, "analyze": {"plan": analyze_plan, "fn": analyze_fn}, "research": {"plan": research_plan, "fn": research_fn}, "matching": {"plan": matching_plan, "fn": matching_fn},
                  "drafting": {"plan": drafting_plan, "fn": drafting_fn}, "consistency": {"plan": consistency_plan, "fn": consistency_fn}}
         for s in effective_steps(office, st):
             if s["custom"]:
