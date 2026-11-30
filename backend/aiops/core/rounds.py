@@ -34,9 +34,9 @@ def _fix(c: dict) -> dict:
 
 
 def history(events: list[dict]) -> list[dict]:
-    """One entry per round, in order: {round, draft, chars, score, passed, blocked_by, criteria, fixes, human, change}.
+    """One entry per round, in order: {round, draft, chars, score, passed, blocked_by, criteria, fixes, human, change, vs_final}.
     `fixes` is what the round before asked for (lowest-scored criteria first) — the reason this round rewrote;
-    `human` is a person's comment given since; `change` is the diff from the previous draft (None for the first round)."""
+    `human` is a person's comment given since; `change` is the diff from the previous draft (None for the first round); `vs_final` the diff from this draft to the last one (None for the last)."""
     rounds: dict[int, dict] = {}
     comment = ""
     for e in events:
@@ -69,4 +69,7 @@ def history(events: list[dict]) -> list[dict]:
             "change": diff(prev["draft"], draft) if prev and prev["draft"] else None,
         })
         prev = {"criteria": r.get("criteria", []), "blocked_by": r.get("blocked_by", []), "draft": draft}
+    final = out[-1]["draft"] if out else ""
+    for r in out:  # every earlier draft against the one that was made: what was dropped (del) and what is new (add)
+        r["vs_final"] = diff(r["draft"], final) if r is not out[-1] and r["draft"] and final else None
     return out

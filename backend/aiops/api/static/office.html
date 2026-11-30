@@ -86,7 +86,7 @@ textarea{width:100%;min-height:64px;resize:vertical;margin-top:12px;background:v
 #rmodal[hidden]{display:none}
 #rmodal .rbox{width:min(780px,95vw);max-height:90vh;background:var(--panel);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;overflow:hidden}
 #rmodal .rbody{padding:14px 18px;overflow:auto}
-#rmodal .mhead button{white-space:nowrap}#rmodal .mhead b{min-width:0}
+#rmodal .mhead button,#rmodal #rpos{white-space:nowrap}#rmodal .mhead b{min-width:0}
 #rmodal .rounds{margin-top:12px;border-top:1px solid var(--line);padding-top:10px;font-size:13px}
 #rmodal .rline{margin-bottom:6px;line-height:1.7}
 #rmodal .rd{border:1px solid var(--line);border-radius:8px;margin:5px 0;background:var(--panel2)}
@@ -97,6 +97,13 @@ textarea{width:100%;min-height:64px;resize:vertical;margin-top:12px;background:v
 #rmodal .diff ins{background:#1f4a35;color:#9df0c2;text-decoration:none;padding:1px 3px;border-radius:3px}
 #rmodal .diff del{background:#4d2430;color:#ffb3bd;padding:1px 3px;border-radius:3px}
 #rmodal .up,#rmodal .okc{color:var(--done)}#rmodal .dn{color:var(--err)}#rmodal .muted{color:var(--dim)}
+#rmodal .rqs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+#rmodal .qchip{padding:3px 12px;font-size:12px;white-space:nowrap}#rmodal .qchip.on{border-color:var(--acc);color:var(--acc)}
+#rmodal .cmp{font-size:12px;color:var(--dim);margin:2px 0 6px}
+#rmodal .result .same{color:var(--dim)}
+#rmodal .result ins{background:#1f4a35;color:#9df0c2;text-decoration:none;padding:1px 3px;border-radius:3px}
+#rmodal .result del{background:#4d2430;color:#ffb3bd;padding:1px 3px;border-radius:3px}
+#rmodal .mhead button:disabled{opacity:.35;cursor:default}
 #rmodal .rq{color:var(--dim);font-size:13px;margin:2px 0 10px}
 #rmodal .result{max-height:48vh}
 #rmodal .rmeta{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;color:var(--dim);font-size:13px;margin-bottom:8px}
@@ -642,7 +649,7 @@ $('detail').onclick=async e=>{
   catch(err){$('derr').textContent=err.message;btns.forEach(b=>b.disabled=false)}
 };
 /* popup: what was made, read and decided on the spot (no hunting for it in the pane below the canvas) */
-let rids=[],rix=0,rtimer=0,openR=new Set(),rtouched=false;
+let rids=[],rix=0,rtimer=0,openR=new Set(),rtouched=false,rver=null,rrounds=[];  // rver: the round being looked at (null = the made, latest one)
 /* what each pass of the loop did: its score, what the pass before asked for, and what changed (the diff is computed by the server, not by a model) */
 const delta=(a,b)=>a==null||b==null?'':b>a?` <span class="up">▲${(b-a).toFixed(1)}</span>`:b<a?` <span class="dn">▼${(a-b).toFixed(1)}</span>`:' =';
 function roundsHtml(R){
@@ -679,13 +686,24 @@ async function renderResult(){
   if(id!==rids[rix]||$('rmodal').hidden)return;
   const sc=v.score,step=v.stop_reason==='step',typing=document.activeElement&&document.activeElement.id==='rcomment';
   $('rtitle').textContent=firstLine(v.job||v.workflow);
-  $('rprev').hidden=$('rnext').hidden=rids.length<2;$('rprev').title='이 프로젝트의 앞 문항';$('rnext').title='이 프로젝트의 다음 문항';$('rpos').textContent=rids.length>1?`${rix+1}/${rids.length}`:'';
-  const text=tidy(v.result);
-  let h=`<div class="rmeta"><span class="chip" style="--c:${SCOL[v.status]}">${STATUS[v.status]||v.status}</span>${sc?`<span><b>${sc.total}</b>점 (기준 ${sc.pass_score})</span>`:''}<span>${v.rounds}라운드</span><span>$${v.usage.cost_usd.toFixed(3)}</span></div>
+  rrounds=R?R.rounds.filter(r=>r.draft):[];
+  const last=rrounds.length?rrounds[rrounds.length-1].round:0;
+  if(rver!=null&&(rver>=last||!rrounds.some(r=>r.round===rver)))rver=null;  // asked-for round gone or is the latest: show the made one
+  const cur=rver==null?last:rver,old=rver!=null,ci=rrounds.findIndex(r=>r.round===cur);
+  $('rprev').hidden=$('rnext').hidden=rrounds.length<2;
+  $('rprev').disabled=ci<=0;$('rnext').disabled=ci<0||ci>=rrounds.length-1;
+  $('rprev').title='앞 라운드의 글';$('rnext').title='뒤 라운드의 글 (끝까지 가면 만들어진 글)';
+  $('rpos').textContent=rrounds.length>1?`R${cur}/${last} · ${old?'이전 글':'만들어진 글'}`:'';
+  const text=tidy(v.result),viewed=old?rrounds.find(r=>r.round===cur):null;
+  let h=rids.length>1?`<div class="rqs">${rids.map((_,i)=>`<button class="qchip${i===rix?' on':''}" data-q="${i}">문항 ${i+1}</button>`).join('')}</div>`:'';
+  h+=`<div class="rmeta"><span class="chip" style="--c:${SCOL[v.status]}">${STATUS[v.status]||v.status}</span>${sc?`<span><b>${sc.total}</b>점 (기준 ${sc.pass_score})</span>`:''}<span>${v.rounds}라운드</span><span>$${v.usage.cost_usd.toFixed(3)}</span></div>
     <div class="rq" title="${esc(v.question)}">${esc(firstLine(v.question))}</div>`;
-  h+=text?`<div class="result" id="rtext">${esc(text)}</div>`:`<div class="empty">${v.status==='failed'?'오류로 결과물이 없습니다.':'에이전트가 작업 중입니다…'}</div>`;
+  if(viewed&&viewed.vs_final)h+=`<div class="cmp">R${cur} → 만들어진 글(R${last}) 비교 · <span class="dn">빨강</span> = 이 글에만 있던 것(만들어진 글에서 빠짐) · <span class="up">초록</span> = 만들어진 글에서 새로 생긴 것</div>
+    <div class="result" id="rtext" data-plain="${esc(tidy(viewed.draft))}">${viewed.vs_final.parts.map(x=>x.op==='same'?`<span class="same">${esc(x.text)}</span>`:`<${x.op==='add'?'ins':'del'}>${esc(x.text)}</${x.op==='add'?'ins':'del'}>`).join(' ')}</div>`;
+  else h+=text?`<div class="result" id="rtext">${esc(text)}</div>`:`<div class="empty">${v.status==='failed'?'오류로 결과물이 없습니다.':'에이전트가 작업 중입니다…'}</div>`;
   h+=roundsHtml(R);
-  if(v.status==='awaiting_approval'){
+  if(v.status==='awaiting_approval'&&old)h+=`<div class="note">이전 글을 보고 있습니다. ▶ 로 만들어진 글까지 가면 결정할 수 있습니다.</div>`;
+  else if(v.status==='awaiting_approval'){
     h+=`<div class="note">${step?`라운드 ${v.rounds} 완료. 계속하면 다음 라운드, 승인하면 지금 글이 확정됩니다.`:esc(REASON[v.stop_reason]||v.stop_reason)+'. 확정은 사람만 할 수 있습니다.'}</div>
     <textarea id="rcomment" placeholder="수정 요청 / 반려 사유 (선택)"></textarea>
     <div class="btns">${step?'<button class="go" data-rd="continue">계속</button>':''}<button class="ok" data-rd="approve">승인</button>${step?'':'<button class="warn" data-rd="revise">수정 요청</button>'}<button class="bad" data-rd="reject">반려</button></div><div id="rerr" class="errtxt"></div>`;
@@ -694,14 +712,17 @@ async function renderResult(){
   if(v.status==='running')rtimer=setTimeout(renderResult,2000);
 }
 $('rbody').addEventListener('toggle',e=>{const d=e.target.closest('details.rd');if(!d)return;rtouched=true;const n=+d.dataset.r;if(d.open)openR.add(n);else openR.delete(n)},true);
-function openResult(ids,i){if(!ids||!ids.length)return;rids=ids;rix=i||0;openR=new Set();rtouched=false;$('rbody').innerHTML='';$('rmodal').hidden=false;renderResult()}
+function openResult(ids,i){if(!ids||!ids.length)return;rids=ids;rix=i||0;rver=null;openR=new Set();rtouched=false;$('rbody').innerHTML='';$('rmodal').hidden=false;renderResult()}
 function closeResult(){clearTimeout(rtimer);$('rmodal').hidden=true;refresh();loadProjects().catch(()=>{})}
 $('rclose').onclick=closeResult;
 $('rmodal').onclick=e=>{if(e.target.id==='rmodal')closeResult()};
-$('rprev').onclick=()=>{rix=(rix+rids.length-1)%rids.length;renderResult()};
-$('rnext').onclick=()=>{rix=(rix+1)%rids.length;renderResult()};
-$('rcopy').onclick=async()=>{const t=$('rtext');if(!t)return;try{await navigator.clipboard.writeText(t.textContent);$('rcopy').textContent='복사됨'}catch(e){$('rcopy').textContent='복사 못 함'}setTimeout(()=>{$('rcopy').textContent='복사'},1500)};
-$('rbody').onclick=async e=>{const d=e.target.dataset.rd;if(!d)return;
+const stepVer=d=>{const last=rrounds.length?rrounds[rrounds.length-1].round:0,cur=rver==null?last:rver,i=rrounds.findIndex(r=>r.round===cur),j=i+d;
+  if(j<0||j>=rrounds.length)return;rver=j===rrounds.length-1?null:rrounds[j].round;renderResult()};
+$('rprev').onclick=()=>stepVer(-1);$('rnext').onclick=()=>stepVer(1);
+$('rcopy').onclick=async()=>{const t=$('rtext');if(!t)return;try{await navigator.clipboard.writeText(t.dataset.plain||t.textContent);$('rcopy').textContent='복사됨'}catch(e){$('rcopy').textContent='복사 못 함'}setTimeout(()=>{$('rcopy').textContent='복사'},1500)};
+$('rbody').onclick=async e=>{
+  if(e.target.dataset.q!==undefined){rix=+e.target.dataset.q;rver=null;openR=new Set();rtouched=false;return renderResult()}
+  const d=e.target.dataset.rd;if(!d)return;
   const btns=$('rbody').querySelectorAll('button');btns.forEach(b=>{b.disabled=true});e.target.textContent='…';
   try{await api(`/api/office/runs/${encodeURIComponent(rids[rix])}/decision`,{decision:d,comment:($('rcomment')||{}).value||''});lastKey='';loadProjects().catch(()=>{});await renderResult()}
   catch(err){renderResult().then(()=>{if($('rerr'))$('rerr').textContent=err.message})}};

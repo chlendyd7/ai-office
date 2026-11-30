@@ -63,3 +63,10 @@ def test_the_endpoint_returns_the_rounds_of_a_real_loop(tmp_path):
     r2 = out["rounds"][1]
     assert r2["change"] is not None and r2["fixes"] and all(k in r2 for k in ("draft", "chars", "score", "criteria", "blocked_by", "human"))
     assert c.get("/api/office/runs/nope/rounds").status_code == 404
+
+
+def test_every_earlier_draft_is_compared_with_the_made_one():
+    h = history([write(1, "가나다입니다. 라마바입니다."), score(1, 6, C1), write(2, "가나다입니다. 사아자입니다."), score(2, 8, C2)])
+    assert h[1]["vs_final"] is None  # the made one is not compared with itself
+    assert h[0]["vs_final"]["parts"] == [{"op": "same", "text": "가나다입니다."}, {"op": "del", "text": "라마바입니다."}, {"op": "add", "text": "사아자입니다."}]
+    assert history([write(1, "가."), score(1, 6, C1)])[0]["vs_final"] is None  # a single round has nothing to compare
