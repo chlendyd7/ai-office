@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 
 from ..core.config import LLMConfig
@@ -36,6 +37,16 @@ class FakeLLM:
                       "use": "지원동기"} for s in (meta.get("sources") or [])[:2]]
             text = json.dumps({"items": picks}, ensure_ascii=False)
             return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text))
+        if purpose == "intake" and meta.get("text"):  # pasted text: "회사: x", "직무: y" and numbered lines "1. 문항 (800자 이내)" are read as they are written
+            text = meta["text"]
+            line = lambda key: next((l.split(":", 1)[1].strip() for l in text.splitlines() if l.strip().startswith(key + ":")), None)
+            items = []
+            for l in text.splitlines():
+                m = re.match(r"^\s*\d+\.\s*(.+?)\s*(?:\((.+?)\))?\s*$", l)
+                if m:
+                    items.append({"title": m.group(1), "limit_text": m.group(2) or ""})
+            out = json.dumps({"company": line("회사"), "role": line("직무"), "items": items}, ensure_ascii=False)
+            return LLMResult(text=out, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(out))
         if purpose == "intake":  # cannot read a picture: a clearly fake, fixed reading, so the form and the flow can be tried for free
             transcript = ("=== 이미지 1 ===\n(가짜 읽기) 채용 공고\n회사: 가짜회사\n직무: 가짜직무\n"
                           "1. 지원동기를 서술하시오 (800자 이내, 공백 포함)\n2. 협업 경험을 쓰시오 (공백 제외 500자)")

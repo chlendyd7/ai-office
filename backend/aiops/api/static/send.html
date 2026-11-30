@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>발신함</title>
+<link rel="icon" href="data:,">
+<style>
+:root{
+  --bg:#0f1318;--panel:#171c23;--panel2:#1d232c;--line:#2a313c;--text:#e6e9ee;--muted:#8b95a5;
+  --accent:#5aa9ff;--ok:#3ecf8e;--warn:#f5b84a;--bad:#ef6b6b;
+}
+@media (prefers-color-scheme:light){:root{--bg:#f4f6f9;--panel:#fff;--panel2:#f0f3f7;--line:#d9dee6;--text:#1b2230;--muted:#667085;--accent:#1f6fd1;--ok:#14935b;--warn:#b7791f;--bad:#d03b3b;}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 -apple-system,"Segoe UI","Malgun Gothic",sans-serif}
+button,input,textarea,select{font:inherit;color:inherit}
+header{display:flex;align-items:center;gap:20px;padding:14px 24px;border-bottom:1px solid var(--line);background:var(--panel)}
+header b{font-size:16px;letter-spacing:.2px}header .sp{flex:1}
+header a{color:var(--muted);text-decoration:none;font-size:14px}header a:hover{color:var(--text)}
+header select{width:auto;padding:4px 8px;font-size:13px}
+main{max-width:720px;margin:0 auto;padding:32px 20px 80px}
+h1{font-size:22px;margin:0 0 4px}.lead{color:var(--muted);margin:0 0 20px}
+.drop{border:2px dashed var(--line);border-radius:14px;padding:44px 20px;text-align:center;color:var(--muted);cursor:pointer;background:var(--panel);transition:border-color .12s,background .12s}
+.drop:hover,.drop:focus-visible,.drop.over{border-color:var(--accent);outline:0;color:var(--text)}
+.drop strong{display:block;font-size:17px;color:var(--text);margin-bottom:4px}
+.tray{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 0}
+.chip{display:inline-flex;gap:6px;align-items:center;background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:2px 6px 2px 12px;font-size:13px}
+.chip button{background:none;border:0;color:var(--muted);cursor:pointer;padding:0 6px;font-size:15px;line-height:1}
+details{margin-top:14px}summary{cursor:pointer;color:var(--muted)}summary:hover{color:var(--text)}
+input,textarea,select{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+textarea{resize:vertical;min-height:72px}input:focus,textarea:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px}
+button.go{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:10px 22px;font-weight:600;cursor:pointer;font-size:15px}
+button.go:disabled{opacity:.45;cursor:default}
+button.quiet{background:none;border:1px solid var(--line);border-radius:8px;padding:10px 18px;cursor:pointer;color:var(--muted)}
+button.quiet:hover{color:var(--text)}
+.actions{display:flex;gap:10px;align-items:center;margin-top:16px}.actions .sp{flex:1}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px;margin-top:20px}
+.card h2{font-size:13px;margin:0 0 6px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);font-weight:600}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media (max-width:560px){.two{grid-template-columns:1fr}}
+label{display:block;font-size:12px;color:var(--muted);margin:12px 0 4px}
+.q{border-top:1px solid var(--line);padding-top:12px;margin-top:14px}.q:first-of-type{border-top:0;padding-top:0;margin-top:0}
+.q .meta{display:grid;grid-template-columns:110px 150px 1fr;gap:10px;align-items:end;margin-top:6px}
+.q .meta .del{justify-self:end;background:none;border:0;color:var(--muted);cursor:pointer}
+.q .meta .del:hover{color:var(--bad)}
+@media (max-width:560px){.q .meta{grid-template-columns:1fr 1fr}}
+.warns{margin:0 0 4px;padding:10px 14px 10px 30px;border:1px solid var(--warn);border-radius:10px;font-size:13px}
+.note{border:1px solid var(--warn);border-radius:10px;padding:12px 16px;margin-bottom:18px}.note a{color:var(--accent)}
+.muted{color:var(--muted)}.err{color:var(--bad)}.small{font-size:13px}
+.done{text-align:center;padding:34px 20px}.done .tick{font-size:34px;color:var(--ok)}
+.done a.go{display:inline-block;text-decoration:none;margin-top:10px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <b>발신함</b><span class="sp"></span>
+  <a href="/office" id="inbox">수신함</a>
+  <a href="/resources" target="_blank" id="mine">내 자료</a>
+  <select id="mode" title="시험은 무료 가짜 LLM, 실제는 게이트웨이를 쓰며 비용이 듭니다"><option value="fake">시험 (무료)</option><option value="hchat">실제 (비용)</option></select>
+</header>
+<main>
+  <div id="notice" class="note" hidden></div>
+
+  <section id="s-in">
+    <h1>새 지원</h1>
+    <p class="lead">공고와 자기소개서 문항을 넣어 주세요. 나머지는 알아서 합니다.</p>
+    <div class="drop" id="drop" tabindex="0" role="button" aria-label="공고 이미지를 놓거나 붙여넣기">
+      <strong>공고·문항 이미지를 놓으세요</strong>
+      끌어다 놓기 · Ctrl+V 붙여넣기 · <u>파일 고르기</u> (여러 장 가능)
+      <input id="file" type="file" accept="image/*" multiple hidden>
+    </div>
+    <div class="tray" id="tray"></div>
+    <details id="textbox"><summary>이미지 대신 글로 붙여넣기</summary>
+      <textarea id="txt" rows="7" placeholder="공고 글과 자기소개서 문항을 복사해서 붙여넣으세요"></textarea>
+    </details>
+    <div class="actions"><button class="go" id="read" disabled>읽기</button><span id="rmsg" class="muted small"></span></div>
+  </section>
+
+  <section id="s-confirm" hidden>
+    <div class="card">
+      <h2>맞는지 확인</h2>
+      <ul class="warns" id="warns" hidden></ul>
+      <div class="two"><div><label for="company">회사</label><input id="company"></div><div><label for="role">직무</label><input id="role"></div></div>
+      <label>자기소개서 문항</label>
+      <div id="qs"></div>
+      <div style="margin-top:12px"><button class="quiet" id="addq" type="button">+ 문항 추가</button></div>
+      <details><summary>읽은 공고 원문 (고칠 수 있음)</summary><textarea id="jd" rows="9"></textarea></details>
+    </div>
+    <div class="actions"><button class="go" id="send">보내기</button><button class="quiet" id="again" type="button">다시 넣기</button><span class="sp"></span><span id="est" class="muted small"></span></div>
+    <div id="smsg" class="err small" style="margin-top:8px"></div>
+  </section>
+
+  <section id="s-done" hidden>
+    <div class="card done"><div class="tick">✓</div><h1 id="dtitle" style="margin-top:6px"></h1>
+      <p class="lead" id="dtext"></p>
+      <a class="go" href="/office">수신함 열기</a><div style="margin-top:14px"><button class="quiet" id="more" type="button">또 보내기</button></div></div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const MAX_IMAGES = 6, MAX_BYTES = 10 * 1024 * 1024;
+let files = [], proposal = null, ready = false, busy = false;
+
+async function call(method, path, body) {
+  const r = await fetch(path, {method, headers: {'content-type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail || r.status));
+  return j;
+}
+const store = {  // a remembered choice is a convenience: with storage blocked everything still works
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* not remembered */ } },
+};
+
+/* ---------- mode: free by default, real after a one-time yes ---------- */
+$('#mode').value = store.get('outboxMode') === 'hchat' && store.get('outboxConsent') === 'yes' ? 'hchat' : 'fake';
+$('#mode').onchange = () => {
+  if ($('#mode').value === 'hchat' && store.get('outboxConsent') !== 'yes') {
+    if (!confirm('실제로 보내면 게이트웨이를 쓰고 비용이 듭니다 (지원 한 건에 보통 $0.2 안팎, 문항이 많으면 더).\n한 번 동의하면 다시 묻지 않습니다. 화면 오른쪽 위에서 언제든 시험으로 바꿀 수 있습니다.\n실제로 보낼까요?')) { $('#mode').value = 'fake'; return; }
+    store.set('outboxConsent', 'yes');
+  }
+  store.set('outboxMode', $('#mode').value);
+  if (proposal) refreshEstimate();
+};
+const mode = () => $('#mode').value;
+
+/* ---------- is there material to write from? ---------- */
+async function refreshState() {
+  try {
+    const s = await call('GET', '/api/outbox');
+    ready = s.ready; costs = s.cost;
+    $('#mine').textContent = `내 자료 (${s.materials.verified})`;
+    const n = $('#notice');
+    n.hidden = ready;
+    if (!ready) n.innerHTML = s.materials.unverified
+      ? `검수 전 자료만 있습니다. <a href="/resources" target="_blank">내 자료</a>에서 글자를 확인하고 <b>검수 완료</b>를 눌러 주세요.`
+      : `내 자료가 없습니다. 먼저 <a href="/resources" target="_blank">내 자료</a>에 이력서·경험을 올려 주세요. (한 번만 하면 이후 모든 지원에 쓰입니다)`;
+    syncSend();
+  } catch (e) { $('#notice').hidden = false; $('#notice').textContent = '서버에 연결하지 못했습니다: ' + e.message; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshState(); });
+
+/* ---------- putting a posting in ---------- */
+function syncRead() { $('#read').disabled = busy || !(files.length || $('#txt').value.trim()); }
+function drawTray() {
+  $('#tray').innerHTML = files.map((f, i) => `<span class="chip">${esc(f.name)}<button data-i="${i}" aria-label="빼기">×</button></span>`).join('');
+  syncRead();
+}
+function addFiles(list) {
+  const err = [];
+  for (const f of list) {
+    if (!f.type.startsWith('image/')) { err.push(`${f.name}: 이미지가 아닙니다`); continue; }
+    if (f.size > MAX_BYTES) { err.push(`${f.name}: 10MB를 넘습니다`); continue; }
+    if (files.length >= MAX_IMAGES) { err.push(`이미지는 ${MAX_IMAGES}장까지입니다`); break; }
+    files.push(f);
+  }
+  $('#rmsg').textContent = err.join(' · ');
+  $('#rmsg').className = err.length ? 'err small' : 'muted small';
+  drawTray();
+}
+$('#tray').onclick = e => { const b = e.target.closest('button'); if (b) { files.splice(+b.dataset.i, 1); drawTray(); } };
+const drop = $('#drop');
+drop.onclick = () => $('#file').click();
+drop.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#file').click(); } };
+$('#file').onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
+['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => addFiles([...e.dataTransfer.files]));
+document.addEventListener('paste', e => {  // a picture anywhere on the page; text only when no box is being typed in
+  const imgs = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
+  if (imgs.length) { e.preventDefault(); addFiles(imgs.map((f, i) => f.name && f.name !== 'image.png' ? f : new File([f], `붙여넣은 이미지 ${files.length + i + 1}.png`, {type: f.type}))); return; }
+  const t = e.clipboardData?.getData('text');
+  if (t && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && !$('#s-in').hidden) { $('#textbox').open = true; $('#txt').value = t; syncRead(); }
+});
+$('#txt').oninput = syncRead;
+const b64 = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => no(r.error); r.readAsDataURL(f); });
+
+$('#read').onclick = async () => {
+  busy = true; syncRead(); $('#rmsg').className = 'muted small'; $('#rmsg').textContent = '읽는 중입니다…';
+  try {
+    const text = files.length ? '' : $('#txt').value;
+    const images = await Promise.all(files.map(async f => ({filename: f.name, data: await b64(f)})));
+    proposal = await call('POST', '/api/outbox/read', {images, text, mode: mode(), confirm_real: mode() === 'hchat'});
+    drawConfirm();
+  } catch (e) { $('#rmsg').className = 'err small'; $('#rmsg').textContent = '읽지 못했습니다: ' + e.message; }
+  finally { busy = false; syncRead(); syncSend(); }  // the card was drawn while reading was still "busy": its send button must be judged again
+};
+
+/* ---------- the confirm card ---------- */
+function qRow(it, i) {
+  const s = it.spec || {};
+  return `<div class="q" data-i="${i}"><textarea data-f="title" rows="2" aria-label="문항 원문">${esc(it.title)}</textarea>
+    <div class="meta"><div><label>글자 수</label><input data-f="max_chars" type="number" min="1" value="${esc(s.max_chars ?? '')}" placeholder="제한 없음"></div>
+      <div><label>세는 방법</label><select data-f="count_mode"><option value="with_spaces" ${s.count_mode !== 'without_spaces' ? 'selected' : ''}>공백 포함</option><option value="without_spaces" ${s.count_mode === 'without_spaces' ? 'selected' : ''}>공백 제외</option></select></div>
+      <button class="del" type="button" data-del aria-label="이 문항 빼기">빼기</button></div></div>`;
+}
+function drawConfirm() {
+  $('#s-in').hidden = true; $('#s-done').hidden = true; $('#s-confirm').hidden = false;
+  $('#company').value = proposal.brief.company || ''; $('#role').value = proposal.brief.role || ''; $('#jd').value = proposal.transcript;
+  $('#qs').innerHTML = proposal.items.map(qRow).join('') || '<div class="muted small">읽은 문항이 없습니다. 아래에서 추가해 주세요.</div>';
+  const w = proposal.warnings || [];
+  $('#warns').hidden = !w.length; $('#warns').innerHTML = w.map(x => `<li>${esc(x)}</li>`).join('');
+  $('#smsg').textContent = '';
+  refreshEstimate(); syncSend();
+}
+function items() {  // what the card shows now, as the API wants it
+  return [...document.querySelectorAll('#qs .q')].map(q => {
+    const v = n => q.querySelector(`[data-f=${n}]`).value, max = parseInt(v('max_chars'), 10);
+    return {title: v('title').trim(), spec: max > 0 ? {max_chars: max, count_mode: v('count_mode')} : {}};
+  }).filter(it => it.title);
+}
+let costs = {fake: {base: 0, per_item: 0}, hchat: {base: 0.3, per_item: 0.1}};  // the server's caps (GET /api/outbox), used while it has not answered
+function refreshEstimate() {
+  const c = costs[mode()], cost = c.base + items().length * c.per_item;
+  $('#est').textContent = mode() === 'hchat' ? `실제 · 최대 약 $${cost.toFixed(2)}까지 쓸 수 있습니다` : '시험 · 무료 (가짜 LLM)';
+}
+function syncSend() { $('#send').disabled = busy || !ready || !items().length; $('#send').title = ready ? '' : '내 자료를 먼저 올려 주세요'; }
+$('#qs').addEventListener('click', e => { if (e.target.closest('[data-del]')) { e.target.closest('.q').remove(); refreshEstimate(); syncSend(); } });
+$('#qs').addEventListener('input', () => { refreshEstimate(); syncSend(); });
+$('#addq').onclick = () => {
+  if (!$('#qs .q')) $('#qs').innerHTML = '';
+  $('#qs').insertAdjacentHTML('beforeend', qRow({title: '', spec: {}}, 99));
+  $('#qs .q:last-child textarea').focus(); refreshEstimate(); syncSend();
+};
+$('#again').onclick = () => { proposal = null; $('#s-confirm').hidden = true; $('#s-in').hidden = false; $('#rmsg').textContent = ''; };
+
+/* ---------- sending ---------- */
+$('#send').onclick = async () => {
+  busy = true; syncSend(); $('#smsg').textContent = '';
+  try {
+    const out = await call('POST', '/api/outbox/send', {brief: {company: $('#company').value.trim(), role: $('#role').value.trim()}, jd_text: $('#jd').value,
+      items: items(), intake_run_id: proposal.run_id || '', mode: mode(), confirm_real: mode() === 'hchat'});
+    $('#s-confirm').hidden = true; $('#s-done').hidden = false;
+    $('#dtitle').textContent = '보냈습니다';
+    $('#dtext').textContent = `${out.title} · 문항 ${items().length}개를 쓰는 중입니다. 닫아도 계속됩니다. 결과와 질문은 수신함에 옵니다.`;
+  } catch (e) { $('#smsg').textContent = '보내지 못했습니다: ' + e.message; }
+  finally { busy = false; syncSend(); }
+};
+$('#more').onclick = () => { files = []; proposal = null; $('#txt').value = ''; $('#textbox').open = false; drawTray(); $('#rmsg').textContent = ''; $('#s-done').hidden = true; $('#s-in').hidden = false; refreshState(); };
+
+refreshState(); drawTray();
+</script>
+</body>
+</html>

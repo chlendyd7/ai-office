@@ -29,6 +29,7 @@ DEFAULT_MAX_COST_USD = 0.10
 MAX_IMAGES = 6
 MAX_TOKENS = 4000
 MIN_TRANSCRIPT = 10
+MAX_TEXT_CHARS = 20000  # a posting with its questions; more is not a posting
 
 
 class IntakeError(ValueError):
@@ -41,6 +42,12 @@ def _norm(s: str) -> str:
 
 def estimate_max_usd(n_images: int, model: str, prices: dict[str, dict]) -> float:
     return _estimate("image", n_images, model, prices)
+
+
+def estimate_text_max_usd(text: str, prompt: str, model: str, prices: dict[str, dict]) -> float:
+    """Worst case for reading pasted text, counted the way the budget guard counts it (the text comes back only as a few fields, not as a transcript)."""
+    p = prices.get(model) or {"in_per_1k": 0.003, "out_per_1k": 0.015}
+    return round(len((prompt or "").replace("{text}", text)) // 2 / 1000 * p["in_per_1k"] + MAX_TOKENS / 1000 * p["out_per_1k"], 4)
 
 
 def check_images(images: list[dict]) -> list[dict]:
@@ -94,16 +101,30 @@ def check_proposal(said: dict, *, brief_fields: list[str], parse_item) -> tuple[
     return brief, items, warnings
 
 
-def intake(*, store: RunStore, llm_factory, prices: dict[str, dict], images: list[dict], prompt: str, brief_fields: list[str], parse_item,
-           model: str = DEFAULT_MODEL, mode: str = "hchat", max_cost_usd: float = DEFAULT_MAX_COST_USD) -> dict:
-    """-> {"brief", "transcript", "items", "warnings", "run_id", "cost_usd", "tokens_in", "tokens_out"}. Raises IntakeError.
-    Every attempt, even a refused or failed one, leaves an `intake` run in the record. Nothing else is stored."""
-    images = check_images(images)
+def intake(*, store: RunStore, llm_factory, prices: dict[str, dict], images: list[dict] | None = None, text: str = "", prompt: str, text_prompt: str = "",
+           brief_fields: list[str], parse_item, model: str = DEFAULT_MODEL, mode: str = "hchat", max_cost_usd: float = DEFAULT_MAX_COST_USD) -> dict:
+    """Pictures (`images`) or pasted text (`text`, with the office's `text_prompt` containing {text}) -> {"brief", "transcript", "items", "warnings", "run_id",
+    "cost_usd", "tokens_in", "tokens_out"}. Raises IntakeError. Every attempt, even a refused or failed one, leaves an `intake` run in the record.
+    Nothing else is stored. For pasted text the transcript IS the text (the model is not asked to copy it), so the same checks apply: a field or a
+    question the model names must literally occur in what the person pasted."""
+    text = (text or "").strip()
+    if text and images:
+        raise IntakeError("이미지와 글 중 하나만 넣어 주세요")
+    if text:
+        if not text_prompt:
+            raise IntakeError("이 오피스는 글로 새 프로젝트를 만들 수 없습니다")
+        if len(text) > MAX_TEXT_CHARS:
+            raise IntakeError(f"글이 너무 깁니다 ({len(text):,}자, 한도 {MAX_TEXT_CHARS:,}자). 공고와 문항 부분만 붙여 주세요")
+        if len(_norm(text)) < MIN_TRANSCRIPT:
+            raise IntakeError("글이 너무 짧습니다")
+        images, prompt = [], text_prompt.replace("{text}", text)
+    else:
+        images = check_images(images or [])
     cfg = RunConfig(workflow="intake", rubric=[Criterion(name="-")], budget_usd=max_cost_usd,
                     llm=LLMConfig(mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=180, max_retries=1), **single_model_pricing(model, prices))
     run_id = store.new_run_id()
     store.append(run_id, "run_started", run_id=run_id, workflow="intake", config=cfg.model_dump(), parent=None,
-                 input={"images": [{"filename": i["filename"], "bytes": len(i["data"])} for i in images]})
+                 input={"images": [{"filename": i["filename"], "bytes": len(i["data"])} for i in images]} if images else {"text_chars": len(text)})
 
     def fail(message: str) -> IntakeError:
         store.append(run_id, "error", message=message)
@@ -112,13 +133,13 @@ def intake(*, store: RunStore, llm_factory, prices: dict[str, dict], images: lis
 
     try:
         llm = MeteredLLM(llm_factory(cfg.llm), store, run_id, cfg)
-        raw = llm.complete(agent="intake", purpose="intake", round=1, prompt=prompt, meta={"filenames": [i["filename"] for i in images]},
+        raw = llm.complete(agent="intake", purpose="intake", round=1, prompt=prompt, meta={"filenames": [i["filename"] for i in images], "text": text},
                            attachments=[{"kind": "image", "media_type": i["media_type"], "data": base64.b64encode(i["data"]).decode(), "est_tokens": IMAGE_TOKENS_WORST}
-                                        for i in images])
+                                        for i in images] or None)
     except BudgetExceeded as e:  # refused before anything was sent
         raise fail(f"읽기 비용 상한(${max_cost_usd})을 넘을 수 있어 호출하지 않았습니다: {e}")
     except Exception as e:
-        raise fail(f"이미지 읽기 호출이 실패했습니다: {type(e).__name__}: {e}")
+        raise fail(f"{'이미지' if images else '글'} 읽기 호출이 실패했습니다: {type(e).__name__}: {e}")
     if llm.last_stop_reason == "max_tokens":
         raise fail("읽은 결과가 중간에 잘렸습니다 (출력 한도 도달). 이미지를 나눠서 올려 주세요")
     try:
@@ -126,6 +147,8 @@ def intake(*, store: RunStore, llm_factory, prices: dict[str, dict], images: lis
         assert isinstance(said, dict)
     except Exception:
         raise fail("읽은 결과를 해석하지 못했습니다. 모델의 답: " + " ".join(raw.split())[:200])
+    if text:
+        said["transcript"] = text  # what the person pasted, not what the model says it saw
     transcript = str(said.get("transcript", "")).strip()
     if len(_norm(transcript)) < MIN_TRANSCRIPT:
         raise fail("이미지에서 글자를 읽지 못했습니다 (더 선명한 이미지를 올려 보세요)")

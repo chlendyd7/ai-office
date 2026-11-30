@@ -146,6 +146,22 @@ class FromIntakeReq(BaseModel):
     intake_run_id: str = ""
 
 
+class OutboxReadReq(BaseModel):
+    images: list[IntakeImage] = []
+    text: str = ""  # a posting pasted as text, instead of pictures
+    mode: str = "fake"
+    confirm_real: bool = False
+
+
+class OutboxSendReq(BaseModel):
+    brief: dict
+    jd_text: str = ""
+    items: list[IntakeItem] = []
+    intake_run_id: str = ""
+    mode: str = "fake"
+    confirm_real: bool = False
+
+
 class PipelineReq(BaseModel):
     steps: list[str] | None = None  # None = the office's default steps
     confirm_real: bool = False  # a real run costs money: it must be asked for on purpose
@@ -351,6 +367,10 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
     @app.get("/prompts")
     def prompts_page():
         return FileResponse(STATIC / "prompts.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/send")
+    def send_page():
+        return FileResponse(STATIC / "send.html", headers={"Cache-Control": "no-store"})
 
     @app.get("/resources")
     def resources_page():
@@ -859,6 +879,71 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 raise HTTPException(400, str(e))
             raise
         return project_view(pid)
+
+    # ---- the outbox: a posting goes in, a started application comes out (the one place a person starts work) ----
+    OUTBOX_OFFICE = "career"
+
+    def outbox_cost_parts(mode: str) -> dict:
+        """The caps of an application's steps: what it costs whatever the number of questions (`base`) and per question (`per_item`). A real run only:
+        the free fake spends nothing."""
+        if mode != "hchat":
+            return {"base": 0.0, "per_item": 0.0}
+        st = office_or_400(OUTBOX_OFFICE).clean_settings({})
+        return {"base": round(st["matching_budget_usd"] + st["brief_budget_usd"] + st["research_budget_usd"], 4), "per_item": st["budget_usd"]}
+
+    def outbox_estimate(n_items: int, mode: str) -> float:
+        """The most a started application can spend: the caps of its steps added up."""
+        p = outbox_cost_parts(mode)
+        return round(p["base"] + n_items * p["per_item"], 4)
+
+    @app.get("/api/outbox")
+    def outbox_state():
+        """Whether an application can be sent: it is written from my verified material, which is kept apart (the library)."""
+        mine = projects.library.list_resources()
+        verified = sum(1 for r in mine if r["review_status"] == "verified")
+        return {"office": OUTBOX_OFFICE, "materials": {"verified": verified, "unverified": len(mine) - verified}, "ready": verified > 0,
+                "cost": {m: outbox_cost_parts(m) for m in ("fake", "hchat")}}  # what a send could spend, so the screen can show it as questions are added or removed
+
+    @app.post("/api/outbox/read")
+    def outbox_read(req: OutboxReadReq):
+        """A posting (pictures or pasted text) -> a PROPOSAL: company, role, the posting's text and the questions, each checked against what was read.
+        Nothing is created. -> the intake proposal plus `est_usd`, the most sending it could spend."""
+        office = office_or_400(OUTBOX_OFFICE)
+        if req.text.strip():
+            if req.images:
+                raise HTTPException(400, "이미지와 글 중 하나만 넣어 주세요")
+            model = intake_mod.DEFAULT_MODEL
+            if req.mode == "hchat" and not req.confirm_real:
+                worst = intake_mod.estimate_text_max_usd(req.text, office.intake["text_prompt"], model, eng.prices)
+                raise HTTPException(400, f"실제 LLM 호출은 비용이 듭니다 (글 읽기, 모델 {model}, 최악 약 ${worst}). confirm_real=true 로 확인해 주세요")
+            proposal = clean(intake_mod.intake, store=store, llm_factory=eng.llm_factory, prices=eng.prices, text=req.text, prompt=office.intake["prompt"],
+                             text_prompt=office.intake["text_prompt"], brief_fields=office.intake["brief_fields"], parse_item=office.intake["parse_item"], model=model, mode=req.mode)
+        else:
+            proposal = projects_intake(IntakeReq(office=OUTBOX_OFFICE, images=req.images, mode=req.mode, confirm_real=req.confirm_real))
+        return {**proposal, "est_usd": outbox_estimate(len(proposal["items"]), req.mode)}
+
+    @app.post("/api/outbox/send")
+    def outbox_send(req: OutboxSendReq):
+        """Send what the person confirmed: the project is made from it, ALL my verified material is connected, and the whole pipeline starts. All or
+        nothing: a refusal at any point leaves no half-made project. -> {"project_id", "title", "est_usd", "steps"}."""
+        if not outbox_state()["ready"]:
+            raise HTTPException(400, "내 자료가 없습니다. 먼저 자료실에서 이력서·경험을 올리고 검수 완료해 주세요")
+        if not req.items:
+            raise HTTPException(400, "문항이 없습니다. 자기소개서 문항을 하나 이상 넣어 주세요")
+        if not req.jd_text.strip():
+            raise HTTPException(400, "공고 내용이 비어 있습니다")
+        est = outbox_estimate(len(req.items), req.mode)
+        if req.mode == "hchat" and not req.confirm_real:
+            raise HTTPException(400, f"실제 LLM 호출은 비용이 듭니다 (최대 약 ${est}). confirm_real=true 로 확인해 주세요")
+        view = projects_from_intake(FromIntakeReq(office=OUTBOX_OFFICE, brief=req.brief, jd_text=req.jd_text, items=req.items, attach_library=True, intake_run_id=req.intake_run_id))
+        pid = view["project"]["id"]
+        try:
+            projects_update(pid, ProjectUpdateReq(settings={"mode": req.mode, "project_budget_usd": min(20.0, max(0.5, est))}))
+            started = pipeline_start(pid, PipelineReq(confirm_real=req.confirm_real))
+        except BaseException:
+            projects.delete_project(pid)  # no half-made application
+            raise
+        return {"project_id": pid, "title": view["project"]["title"], "est_usd": est, "steps": started["steps"]}
 
     @app.get("/api/projects/{project_id}")
     def projects_get(project_id: str):
