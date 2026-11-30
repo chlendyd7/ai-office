@@ -87,6 +87,16 @@ textarea{width:100%;min-height:64px;resize:vertical;margin-top:12px;background:v
 #rmodal .rbox{width:min(780px,95vw);max-height:90vh;background:var(--panel);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;overflow:hidden}
 #rmodal .rbody{padding:14px 18px;overflow:auto}
 #rmodal .mhead button{white-space:nowrap}#rmodal .mhead b{min-width:0}
+#rmodal .rounds{margin-top:12px;border-top:1px solid var(--line);padding-top:10px;font-size:13px}
+#rmodal .rline{margin-bottom:6px;line-height:1.7}
+#rmodal .rd{border:1px solid var(--line);border-radius:8px;margin:5px 0;background:var(--panel2)}
+#rmodal .rd summary{cursor:pointer;padding:6px 10px;list-style:none}
+#rmodal .rd summary::before{content:'▸ ';color:var(--dim)}#rmodal .rd[open] summary::before{content:'▾ '}
+#rmodal .rsec{padding:4px 12px 6px;line-height:1.7;color:var(--dim)}#rmodal .rsec b{color:var(--fg);margin-right:6px}
+#rmodal .diff{margin-top:4px;color:var(--fg);line-height:1.9}#rmodal .diff .same{color:var(--dim)}
+#rmodal .diff ins{background:#1f4a35;color:#9df0c2;text-decoration:none;padding:1px 3px;border-radius:3px}
+#rmodal .diff del{background:#4d2430;color:#ffb3bd;padding:1px 3px;border-radius:3px}
+#rmodal .up,#rmodal .okc{color:var(--done)}#rmodal .dn{color:var(--err)}#rmodal .muted{color:var(--dim)}
 #rmodal .rq{color:var(--dim);font-size:13px;margin:2px 0 10px}
 #rmodal .result{max-height:48vh}
 #rmodal .rmeta{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;color:var(--dim);font-size:13px;margin-bottom:8px}
@@ -634,14 +644,33 @@ $('detail').onclick=async e=>{
   catch(err){$('derr').textContent=err.message;btns.forEach(b=>b.disabled=false)}
 };
 /* popup: what was made, read and decided on the spot (no hunting for it in the pane below the canvas) */
-let rids=[],rix=0,rtimer=0;
+let rids=[],rix=0,rtimer=0,openR=new Set(),rtouched=false;
+/* what each pass of the loop did: its score, what the pass before asked for, and what changed (the diff is computed by the server, not by a model) */
+const delta=(a,b)=>a==null||b==null?'':b>a?` <span class="up">▲${(b-a).toFixed(1)}</span>`:b<a?` <span class="dn">▼${(a-b).toFixed(1)}</span>`:' =';
+function roundsHtml(R){
+  if(!R||!R.rounds.length)return'';
+  const rs=R.rounds,last=rs[rs.length-1].round,bar=R.pass_score;
+  const line=rs.map(r=>`<span class="${r.score!=null&&r.score>=bar&&r.passed?'okc':''}">R${r.round} ${r.score!=null?r.score:'…'}</span>`).join(' → ');
+  const rows=rs.map((r,i)=>{
+    const p=i?rs[i-1]:null,ch=r.change,open=openR.has(r.round)||(!rtouched&&r.round===last);
+    const sum=`R${r.round} · ${r.score!=null?r.score+'점'+delta(p&&p.score,r.score):'채점 중…'} · ${r.chars}자${r.blocked_by.length?` · <span class="dn">막힘: ${r.blocked_by.map(b=>esc(b.label)).join(', ')}</span>`:''}${ch?` · 문장 <span class="up">+${ch.added}</span> <span class="dn">−${ch.removed}</span>`:''}${r.passed?' · <span class="okc">통과</span>':''}`;
+    const fixes=r.fixes.filter(f=>f.score<bar).slice(0,3),ask=(fixes.length?fixes:r.fixes.slice(0,2));
+    let b='';
+    if(r.human)b+=`<div class="rsec"><b>내 요청</b> ${esc(r.human)}</div>`;
+    if(ask.length||r.prev_blocked.length)b+=`<div class="rsec"><b>이 라운드가 고치려던 것</b>${r.prev_blocked.length?`<div class="dn">앞 라운드 막힘: ${r.prev_blocked.map(esc).join(', ')}</div>`:''}${ask.map(f=>`<div>• ${esc(f.name)} ${f.score}점 — ${esc(f.feedback)}</div>`).join('')}</div>`;
+    if(ch)b+=`<div class="rsec"><b>바뀐 부분</b><div class="diff">${ch.parts.map(x=>x.op==='same'?`<span class="same">${esc(x.text)}</span>`:`<${x.op==='add'?'ins':'del'}>${esc(x.text)}</${x.op==='add'?'ins':'del'}>`).join(' ')}</div></div>`;
+    else if(!i)b+=`<div class="rsec muted">첫 글 (비교할 앞 글 없음)</div>`;
+    if(r.criteria.length)b+=`<div class="rsec"><b>심사</b>${r.criteria.map(c=>`<div>${c.score>=bar?'✓':'•'} ${esc(c.name)} ${c.score}점 — ${esc(c.feedback)}</div>`).join('')}</div>`;
+    return`<details class="rd" data-r="${r.round}"${open?' open':''}><summary>${sum}</summary>${b}</details>`}).join('');
+  return`<div class="rounds"><div class="rline"><b>루프</b> ${line} <span class="muted">· 통과 ${bar}점</span></div>${rows}</div>`;
+}
 const firstLine=t=>{const l=String(t||'').split(/\r?\n/).map(x=>x.trim()).find(Boolean)||'';return l.length>60?l.slice(0,60)+'…':l};
 const tidy=t=>String(t||'').replace(/^\s*#{1,6}\s.*\n+/,'').replace(/^\s*---\s*$/gm,'').replace(/\n{3,}/g,'\n\n').trim();  // the model's heading is not part of the letter
 const waitingRuns=p=>p.status.deliverables.filter(d=>d.state==='waiting'&&d.run_id).map(d=>d.run_id);
 async function renderResult(){
   clearTimeout(rtimer);
   const id=rids[rix];if(!id)return;
-  let v;try{v=await api(`/api/office/runs/${encodeURIComponent(id)}`)}catch(e){$('rbody').innerHTML=`<div class="errtxt">${esc(e.message)}</div>`;return}
+  let v,R=null;try{[v,R]=await Promise.all([api(`/api/office/runs/${encodeURIComponent(id)}`),api(`/api/office/runs/${encodeURIComponent(id)}/rounds`).catch(()=>null)])}catch(e){$('rbody').innerHTML=`<div class="errtxt">${esc(e.message)}</div>`;return}
   if(id!==rids[rix]||$('rmodal').hidden)return;
   const sc=v.score,step=v.stop_reason==='step',typing=document.activeElement&&document.activeElement.id==='rcomment';
   $('rtitle').textContent=firstLine(v.job||v.workflow);
@@ -650,6 +679,7 @@ async function renderResult(){
   let h=`<div class="rmeta"><span class="chip" style="--c:${SCOL[v.status]}">${STATUS[v.status]||v.status}</span>${sc?`<span><b>${sc.total}</b>점 (기준 ${sc.pass_score})</span>`:''}<span>${v.rounds}라운드</span><span>$${v.usage.cost_usd.toFixed(3)}</span></div>
     <div class="rq" title="${esc(v.question)}">${esc(firstLine(v.question))}</div>`;
   h+=text?`<div class="result" id="rtext">${esc(text)}</div>`:`<div class="empty">${v.status==='failed'?'오류로 결과물이 없습니다.':'에이전트가 작업 중입니다…'}</div>`;
+  h+=roundsHtml(R);
   if(v.status==='awaiting_approval'){
     h+=`<div class="note">${step?`라운드 ${v.rounds} 완료. 계속하면 다음 라운드, 승인하면 지금 글이 확정됩니다.`:esc(REASON[v.stop_reason]||v.stop_reason)+'. 확정은 사람만 할 수 있습니다.'}</div>
     <textarea id="rcomment" placeholder="수정 요청 / 반려 사유 (선택)"></textarea>
@@ -658,7 +688,8 @@ async function renderResult(){
   if(typing){const c=$('rcomment').value;$('rbody').innerHTML=h;if($('rcomment'))$('rcomment').value=c}else $('rbody').innerHTML=h;
   if(v.status==='running')rtimer=setTimeout(renderResult,2000);
 }
-function openResult(ids,i){if(!ids||!ids.length)return;rids=ids;rix=i||0;$('rbody').innerHTML='';$('rmodal').hidden=false;renderResult()}
+$('rbody').addEventListener('toggle',e=>{const d=e.target.closest('details.rd');if(!d)return;rtouched=true;const n=+d.dataset.r;if(d.open)openR.add(n);else openR.delete(n)},true);
+function openResult(ids,i){if(!ids||!ids.length)return;rids=ids;rix=i||0;openR=new Set();rtouched=false;$('rbody').innerHTML='';$('rmodal').hidden=false;renderResult()}
 function closeResult(){clearTimeout(rtimer);$('rmodal').hidden=true;refresh();loadProjects().catch(()=>{})}
 $('rclose').onclick=closeResult;
 $('rmodal').onclick=e=>{if(e.target.id==='rmodal')closeResult()};

@@ -1,0 +1,72 @@
+"""What each pass of the writing loop did, derived from the event log: the draft, how the reviewer scored it, and what changed
+since the round before. Nothing here is stored or asked of a model — the diff is code."""
+from __future__ import annotations
+
+import difflib
+import re
+
+BLOCKS = {"facts": "근거 없는 수치·용어", "length": "분량 초과"}
+
+
+def _sentences(text: str) -> list[str]:
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text or "") if s.strip()]
+
+
+def diff(old: str, new: str) -> dict:
+    """Sentence-level change from `old` to `new`: parts in order, each same / add / del, plus the counts."""
+    a, b = _sentences(old), _sentences(new)
+    parts, added, removed = [], 0, 0
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes():
+        if op == "equal":
+            parts.append({"op": "same", "text": " ".join(b[j1:j2])})
+            continue
+        if i2 > i1:
+            parts.append({"op": "del", "text": " ".join(a[i1:i2])})
+            removed += i2 - i1
+        if j2 > j1:
+            parts.append({"op": "add", "text": " ".join(b[j1:j2])})
+            added += j2 - j1
+    return {"parts": parts, "added": added, "removed": removed}
+
+
+def _fix(c: dict) -> dict:
+    return {"name": c["name"], "score": c["score"], "feedback": c.get("feedback", "")}
+
+
+def history(events: list[dict]) -> list[dict]:
+    """One entry per round, in order: {round, draft, chars, score, passed, blocked_by, criteria, fixes, human, change}.
+    `fixes` is what the round before asked for (lowest-scored criteria first) — the reason this round rewrote;
+    `human` is a person's comment given since; `change` is the diff from the previous draft (None for the first round)."""
+    rounds: dict[int, dict] = {}
+    comment = ""
+    for e in events:
+        t = e["type"]
+        if t == "gate_decision" and e["decision"] in ("revise", "continue") and e.get("comment"):
+            comment = e["comment"]
+        elif t == "llm_call" and e.get("purpose") == "write":
+            r = rounds.setdefault(e["round"], {"round": e["round"]})
+            r["draft"] = e["response"]
+            r["human"], comment = comment, ""
+        elif t == "score":
+            r = rounds.setdefault(e["round"], {"round": e["round"]})
+            r.update(score=e["total"], passed=e["passed"], blocked_by=e.get("blocked_by", []), criteria=e["criteria"], checks=e.get("checks"))
+    out, prev = [], None
+    for n in sorted(rounds):
+        r = rounds[n]
+        draft = r.get("draft", "")
+        checks = r.get("checks") or {}
+        out.append({
+            "round": n,
+            "draft": draft,
+            "chars": checks.get("chars", len(draft)),
+            "score": r.get("score"),
+            "passed": r.get("passed", False),
+            "blocked_by": [{"key": k, "label": BLOCKS.get(k, k)} for k in r.get("blocked_by", [])],
+            "criteria": [_fix(c) for c in r.get("criteria", [])],
+            "fixes": sorted((_fix(c) for c in prev["criteria"]), key=lambda c: c["score"]) if prev else [],
+            "prev_blocked": [BLOCKS.get(k, k) for k in prev["blocked_by"]] if prev else [],
+            "human": r.get("human", ""),
+            "change": diff(prev["draft"], draft) if prev and prev["draft"] else None,
+        })
+        prev = {"criteria": r.get("criteria", []), "blocked_by": r.get("blocked_by", []), "draft": draft}
+    return out

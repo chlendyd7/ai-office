@@ -110,7 +110,7 @@ def test_the_outbox_says_whether_there_is_material_to_write_from(tmp_path):
     c = make(tmp_path)
     first = c.get("/api/outbox").json()
     assert (first["office"], first["materials"], first["ready"]) == ("career", {"verified": 0, "unverified": 0}, False)
-    assert first["cost"] == {"fake": {"base": 0.0, "per_item": 0.0}, "hchat": {"base": 0.3, "per_item": 0.1}}  # matching 0.05 + brief 0.1 + search 0.15; $0.1 per question
+    assert first["cost"] == {"fake": {"base": 0.0, "per_item": 0.0}, "hchat": {"base": 0.3, "per_item": 0.5}}  # matching 0.05 + brief 0.1 + search 0.15; $0.5 per question
     add_material(c)
     assert c.get("/api/outbox").json()["ready"] is True and c.get("/api/outbox").json()["materials"]["verified"] == 1
 
@@ -133,7 +133,7 @@ def test_a_real_read_must_be_confirmed_with_the_estimate_and_the_estimate_is_the
     assert r.status_code == 400 and "confirm_real" in r.json()["detail"] and "최악 약 $" in r.json()["detail"]
     add_material(c)
     s = c.post("/api/outbox/send", json=send_body(mode="hchat"))
-    assert s.status_code == 400 and "confirm_real" in s.json()["detail"] and "최대 약 $0.5" in s.json()["detail"]  # 2 questions x $0.1 + matching 0.05 + brief 0.1 + search 0.15
+    assert s.status_code == 400 and "confirm_real" in s.json()["detail"] and "최대 약 $1.3" in s.json()["detail"]  # 2 questions x $0.5 + matching 0.05 + brief 0.1 + search 0.15
     assert c.get("/api/projects").json() == []
 
 
@@ -157,10 +157,10 @@ def test_a_real_send_carries_the_estimate_into_the_project_budget(tmp_path):
     c = make(tmp_path)
     add_material(c)
     body = send_body(mode="hchat", confirm_real=True)
-    body["items"] = [{"title": f"문항 {i}을 서술하시오", "spec": {"max_chars": 500}} for i in range(1, 7)]  # six questions: worst case $0.6 + 0.3 = 0.9
+    body["items"] = [{"title": f"문항 {i}을 서술하시오", "spec": {"max_chars": 500}} for i in range(1, 8)]  # seven questions: worst case $3.5 + 0.3 = 3.8
     out = c.post("/api/outbox/send", json=body).json()
     v = c.get(f"/api/projects/{out['project_id']}").json()
-    assert out["est_usd"] == 0.9 and v["settings"]["project_budget_usd"] == 0.9 and v["settings"]["mode"] == "hchat"  # a long application is not stopped by the default $0.5
+    assert out["est_usd"] == 3.8 and v["settings"]["project_budget_usd"] == 3.8 and v["settings"]["mode"] == "hchat"  # a long application is not stopped by the default project budget
 
 
 @pytest.mark.parametrize("change,msg", [({"items": []}, "하나 이상 넣어 주세요"), ({"jd_text": "  "}, "공고 내용이 비어"), ({"brief": {"company": "", "role": "x"}}, "company")])  # (the first is the outbox's own refusal, not the pipeline's later one)

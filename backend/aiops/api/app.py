@@ -27,6 +27,7 @@ from ..core.pricing import load_prices, read_pricing_file
 from ..core.projects import Projects
 from ..core.research import estimate_max_usd as estimate_research_usd, research
 from ..core.store import RunStore
+from ..core.rounds import history as round_history
 from ..core.summary import derive_status, summarize
 from ..llm.hchat import HChatClient
 from ..offices import OFFICES
@@ -405,6 +406,13 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
     @app.get("/api/office/runs/{run_id}")
     def office_run(run_id: str):
         return office_view(summarize(events_or_404(run_id)))
+
+    @app.get("/api/office/runs/{run_id}/rounds")
+    def office_rounds(run_id: str):
+        """Each pass of the loop: its draft, score and the reviewer's points, and what changed since the pass before (computed by code)."""
+        events = events_or_404(run_id)
+        s = summarize(events)
+        return {"pass_score": s["pass_score"], "max_rounds": s["max_rounds"], "stop_reason": s["stop_reason"], "status": s["status"], "rounds": round_history(events)}
 
     @app.get("/api/office/runs/{run_id}/activity")
     async def office_activity(run_id: str, request: Request):

@@ -77,7 +77,7 @@ def final_of(c, pid, did):
 def test_a_project_has_settings_with_free_defaults_that_it_can_change(c):
     pid, _, _ = ready_project(c)
     s = c.get(f"/api/projects/{pid}").json()["settings"]
-    assert (s["mode"], s["max_rounds"], s["step_mode"], s["budget_usd"]) == ("fake", 3, False, 0.1)  # nothing here spends money until asked
+    assert (s["mode"], s["max_rounds"], s["step_mode"], s["budget_usd"]) == ("fake", 5, False, 0.5)  # nothing here spends money until asked
     r = c.put(f"/api/projects/{pid}", json={"settings": {"mode": "hchat", "budget_usd": "0.05", "step_mode": "true", "pass_score": "7.5", "model_writer": "claude-haiku-4-5"}}).json()
     assert (r["settings"]["mode"], r["settings"]["budget_usd"], r["settings"]["step_mode"], r["settings"]["pass_score"]) == ("hchat", 0.05, True, 7.5)
     r = c.put(f"/api/projects/{pid}", json={"settings": {"max_rounds": 2}}).json()
