@@ -50,6 +50,12 @@ label{display:block;font-size:12px;color:var(--muted);margin:12px 0 4px}
 .muted{color:var(--muted)}.err{color:var(--bad)}.small{font-size:13px}
 .done{text-align:center;padding:34px 20px}.done .tick{font-size:34px;color:var(--ok)}
 .done a.go{display:inline-block;text-decoration:none;margin-top:10px}
+.prog{text-align:left;margin:14px auto 0;max-width:460px;line-height:1.7}
+.res{text-align:left;margin:16px 0 0}.res .r{border-top:1px solid var(--line);padding:12px 0}
+.res .rh{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}.res .rt{font-weight:600;flex:1;min-width:160px}
+.res .tag{font-size:12px;color:var(--muted)}.res .over{color:var(--bad)}
+.res pre{white-space:pre-wrap;font:inherit;line-height:1.7;margin:8px 0;max-height:320px;overflow:auto}
+.res .rb{display:flex;gap:8px;flex-wrap:wrap}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -101,7 +107,9 @@ label{display:block;font-size:12px;color:var(--muted);margin:12px 0 4px}
   <section id="s-done" hidden>
     <div class="card done"><div class="tick">✓</div><h1 id="dtitle" style="margin-top:6px"></h1>
       <p class="lead" id="dtext"></p>
-      <a class="go" href="/office">수신함 열기</a><div style="margin-top:14px"><button class="quiet" id="more" type="button">또 보내기</button></div></div>
+      <div id="prog" class="prog small"></div>
+      <div id="res" class="res"></div>
+      <a class="go" id="open" href="/projects">결과 보기</a><div style="margin-top:14px"><button class="quiet" id="more" type="button">또 보내기</button></div></div>
   </section>
 </main>
 
@@ -131,6 +139,7 @@ $('#mode').onchange = () => {
     store.set('outboxConsent', 'yes');
   }
   store.set('outboxMode', $('#mode').value);
+  if (proposal) { $('#again').onclick(); $('#rmsg').textContent = '모드를 바꿨습니다. 다시 읽어 주세요.'; }
   if (proposal) refreshEstimate();
 };
 const mode = () => $('#mode').value;
@@ -243,12 +252,64 @@ $('#send').onclick = async () => {
       items: items(), intake_run_id: proposal.run_id || '', mode: mode(), confirm_real: mode() === 'hchat'});
     $('#s-confirm').hidden = true; $('#s-done').hidden = false;
     $('#dtitle').textContent = '보냈습니다';
-    $('#dtext').textContent = `${out.title} · 문항 ${items().length}개를 쓰는 중입니다. 닫아도 계속됩니다. 결과와 질문은 수신함에 옵니다.`;
+    $('#dtext').textContent = `${out.title} · 문항 ${items().length}개를 쓰는 중입니다. 닫아도 계속됩니다.`;
+    $('#open').href = '/projects#' + encodeURIComponent(out.project_id);
+    watch(out.project_id);
   } catch (e) { $('#smsg').textContent = '보내지 못했습니다: ' + e.message; }
   finally { busy = false; syncSend(); }
 };
+/* ---------- what happens after sending: show it, don't just say "sent" ---------- */
+let watching = 0, shown = '', texts = {};
+const STATE = {running: '작성 중', waiting: '승인 대기', approved: '승인됨', failed: '실패', rejected: '반려됨', todo: '대기'};
+const oneLine = t => { const l = String(t || '').split(/\r?\n/).map(x => x.trim()).find(Boolean) || ''; return l.length > 48 ? l.slice(0, 48) + '…' : l; };
+const clean = t => String(t || '').replace(/^\s*#{1,6}\s.*\n+/, '').replace(/^\s*---\s*$/gm, '').replace(/\n{3,}/g, '\n\n').trim();  // the model's headings are not part of the letter
+async function showResults(v) {
+  const ds = (v.status && v.status.deliverables) || [], fin = {};
+  (v.deliverables || []).forEach(d => { fin[d.id] = d.final_content; });
+  const key = JSON.stringify(ds.map(d => [d.id, d.state, d.run_id, d.chars, d.score]));
+  if (key === shown) return;
+  for (const d of ds) if (d.run_id && !texts[d.run_id] && (d.state === 'waiting' || d.state === 'approved')) {
+    try { texts[d.run_id] = (await call('GET', '/api/office/runs/' + encodeURIComponent(d.run_id))).result || ''; } catch (e) { /* next poll */ }
+  }
+  shown = key;
+  $('#res').innerHTML = ds.filter(d => d.state !== 'todo').map(d => {
+    const body = clean(fin[d.id] || texts[d.run_id] || ''), n = d.chars;
+    return `<div class="r" data-id="${esc(d.id)}" data-run="${esc(d.run_id)}">
+      <div class="rh"><span class="rt">${esc(oneLine(d.title))}</span><span class="tag">${esc(STATE[d.state] || d.state)}${n != null ? ` · ${n}${d.max_chars ? '/' + d.max_chars : ''}자` : ''}${d.score != null ? ` · ${d.score}점` : ''}</span></div>
+      ${body ? `<pre>${esc(body)}</pre>` : ''}
+      ${body ? `<div class="rb"><button class="quiet" data-copy>복사</button>${d.state === 'waiting' ? '<button class="go" data-dec="approve">승인</button><button class="quiet" data-dec="revise">수정 요청</button>' : ''}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+$('#res').addEventListener('click', async e => {
+  const b = e.target.closest('button'), r = e.target.closest('.r');
+  if (!b || !r) return;
+  if (b.dataset.copy !== undefined) { try { await navigator.clipboard.writeText(r.querySelector('pre').textContent); b.textContent = '복사됨'; } catch (x) { b.textContent = '복사 못 함'; } return; }
+  if (b.dataset.dec) {
+    b.disabled = true; b.textContent = '…';
+    try { await call('POST', '/api/office/runs/' + encodeURIComponent(r.dataset.run) + '/decision', {decision: b.dataset.dec}); shown = ''; texts = {}; if (lastPid) watch(lastPid); }
+    catch (x) { b.disabled = false; b.textContent = '안 됨: ' + x.message; }
+  }
+});
+let lastPid = '';
+async function watch(pid) {
+  const me = ++watching; lastPid = pid;
+  for (let i = 0; i < 400 && me === watching; i++) {
+    try {
+      const v = await call('GET', '/api/projects/' + encodeURIComponent(pid));
+      const st = v.status || {}, steps = (st.pipeline && st.pipeline.steps) || [];
+      const icon = o => o === 'done' ? '✓' : o === 'running' ? '…' : o === 'skipped' ? '–' : o === 'failed' ? '✗' : '·';
+      $('#prog').innerHTML = `<b>${esc(st.label || '')}</b>`
+        + steps.map(x => `<div>${icon(x.outcome)} ${esc(x.label)} <span class="muted">${esc(x.note || '')}</span></div>`).join('')
+        + (st.needs_you || []).map(n => `<div class="err">▸ ${esc(n.text)}</div>`).join('');
+      await showResults(v);
+      if (st.key !== 'running' && !(st.pipeline && st.pipeline.state === 'running')) break;
+    } catch (e) { /* keep trying; the page being closed is fine */ }
+    await new Promise(r => setTimeout(r, 3000));
+  }
+}
 $('#tpl').onclick = () => { if (!$('#txt').value.trim()) { $('#txt').value = TEMPLATE; syncRead(); } $('#txt').focus(); };
-$('#more').onclick = () => { files = []; proposal = null; $('#txt').value = ''; drawTray(); $('#rmsg').textContent = ''; $('#s-done').hidden = true; $('#s-in').hidden = false; refreshState(); };
+$('#more').onclick = () => { watching++; shown = ''; texts = {}; $('#res').innerHTML = ''; $('#prog').innerHTML = ''; files = []; proposal = null; $('#txt').value = ''; drawTray(); $('#rmsg').textContent = ''; $('#s-done').hidden = true; $('#s-in').hidden = false; refreshState(); };
 
 refreshState(); drawTray();
 </script>
