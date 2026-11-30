@@ -27,6 +27,8 @@ h1{font-size:22px;margin:0 0 4px}.lead{color:var(--muted);margin:0 0 20px}
 .chip{display:inline-flex;gap:6px;align-items:center;background:var(--panel2);border:1px solid var(--line);border-radius:999px;padding:2px 6px 2px 12px;font-size:13px}
 .chip button{background:none;border:0;color:var(--muted);cursor:pointer;padding:0 6px;font-size:15px;line-height:1}
 details{margin-top:14px}summary{cursor:pointer;color:var(--muted)}summary:hover{color:var(--text)}
+.hint{margin:6px 0 14px}.linkbtn{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;text-decoration:underline;font-size:13px}
+.small-drop{padding:16px 14px;font-size:13px;border-radius:10px}
 input,textarea,select{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
 textarea{resize:vertical;min-height:72px}input:focus,textarea:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px}
 button.go{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:10px 22px;font-weight:600;cursor:pointer;font-size:15px}
@@ -63,16 +65,22 @@ label{display:block;font-size:12px;color:var(--muted);margin:12px 0 4px}
 
   <section id="s-in">
     <h1>새 지원</h1>
-    <p class="lead">공고와 자기소개서 문항을 넣어 주세요. 나머지는 알아서 합니다.</p>
-    <div class="drop" id="drop" tabindex="0" role="button" aria-label="공고 이미지를 놓거나 붙여넣기">
-      <strong>공고·문항 이미지를 놓으세요</strong>
-      끌어다 놓기 · Ctrl+V 붙여넣기 · <u>파일 고르기</u> (여러 장 가능)
+    <p class="lead">회사·직무, 공고 내용, 문항(글자 수 포함)을 적어 주세요. 나머지는 알아서 합니다.</p>
+    <textarea id="txt" rows="13" aria-label="공고와 자기소개서 문항" placeholder="회사: LS ITC
+직무: 데이터 엔지니어
+
+[공고 내용]
+주요 업무, 자격 요건, 우대 사항을 붙여넣으세요.
+
+[자기소개서 문항]
+1. 지원 동기와 입사 후 목표를 서술하시오. (800자 이내, 공백 포함)
+2. 협업 경험과 본인의 역할을 쓰시오. (1,000자 이내, 공백 제외)"></textarea>
+    <div class="hint small muted">이 양식이 가장 정확하지만, 채용 사이트의 글을 그대로 붙여넣어도 됩니다. <button class="linkbtn" id="tpl" type="button">양식 넣기</button></div>
+    <div class="drop small-drop" id="drop" tabindex="0" role="button" aria-label="이미지로 넣기">
+      이미지로 넣기 — 끌어다 놓기 · Ctrl+V · <u>파일 고르기</u> (여러 장 가능)
       <input id="file" type="file" accept="image/*" multiple hidden>
     </div>
     <div class="tray" id="tray"></div>
-    <details id="textbox"><summary>이미지 대신 글로 붙여넣기</summary>
-      <textarea id="txt" rows="7" placeholder="공고 글과 자기소개서 문항을 복사해서 붙여넣으세요"></textarea>
-    </details>
     <div class="actions"><button class="go" id="read" disabled>읽기</button><span id="rmsg" class="muted small"></span></div>
   </section>
 
@@ -101,6 +109,7 @@ label{display:block;font-size:12px;color:var(--muted);margin:12px 0 4px}
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const MAX_IMAGES = 6, MAX_BYTES = 10 * 1024 * 1024;
+const TEMPLATE = '회사: \n직무: \n\n[공고 내용]\n\n\n[자기소개서 문항]\n1. \n2. ';
 let files = [], proposal = null, ready = false, busy = false;
 
 async function call(method, path, body) {
@@ -172,7 +181,7 @@ document.addEventListener('paste', e => {  // a picture anywhere on the page; te
   const imgs = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
   if (imgs.length) { e.preventDefault(); addFiles(imgs.map((f, i) => f.name && f.name !== 'image.png' ? f : new File([f], `붙여넣은 이미지 ${files.length + i + 1}.png`, {type: f.type}))); return; }
   const t = e.clipboardData?.getData('text');
-  if (t && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && !$('#s-in').hidden) { $('#textbox').open = true; $('#txt').value = t; syncRead(); }
+  if (t && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && !$('#s-in').hidden) { $('#txt').value = t; syncRead(); }
 });
 $('#txt').oninput = syncRead;
 const b64 = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => no(r.error); r.readAsDataURL(f); });
@@ -180,8 +189,8 @@ const b64 = f => new Promise((ok, no) => { const r = new FileReader(); r.onload 
 $('#read').onclick = async () => {
   busy = true; syncRead(); $('#rmsg').className = 'muted small'; $('#rmsg').textContent = '읽는 중입니다…';
   try {
-    const text = files.length ? '' : $('#txt').value;
-    const images = await Promise.all(files.map(async f => ({filename: f.name, data: await b64(f)})));
+    const text = $('#txt').value;
+    if (files.length && text.trim()) throw new Error('이미지와 글 중 하나만 넣어 주세요 (이미지를 빼거나 글을 지우세요)');    const images = await Promise.all(files.map(async f => ({filename: f.name, data: await b64(f)})));
     proposal = await call('POST', '/api/outbox/read', {images, text, mode: mode(), confirm_real: mode() === 'hchat'});
     drawConfirm();
   } catch (e) { $('#rmsg').className = 'err small'; $('#rmsg').textContent = '읽지 못했습니다: ' + e.message; }
@@ -238,7 +247,8 @@ $('#send').onclick = async () => {
   } catch (e) { $('#smsg').textContent = '보내지 못했습니다: ' + e.message; }
   finally { busy = false; syncSend(); }
 };
-$('#more').onclick = () => { files = []; proposal = null; $('#txt').value = ''; $('#textbox').open = false; drawTray(); $('#rmsg').textContent = ''; $('#s-done').hidden = true; $('#s-in').hidden = false; refreshState(); };
+$('#tpl').onclick = () => { if (!$('#txt').value.trim()) { $('#txt').value = TEMPLATE; syncRead(); } $('#txt').focus(); };
+$('#more').onclick = () => { files = []; proposal = null; $('#txt').value = ''; drawTray(); $('#rmsg').textContent = ''; $('#s-done').hidden = true; $('#s-in').hidden = false; refreshState(); };
 
 refreshState(); drawTray();
 </script>
