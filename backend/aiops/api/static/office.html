@@ -113,7 +113,7 @@ textarea{width:100%;min-height:64px;resize:vertical;margin-top:12px;background:v
 #rmodal .qchip{display:block;text-align:left;width:100%;padding:7px 10px;white-space:normal;font-size:12px;line-height:1.45}
 #rmodal .qchip small{display:block;color:var(--dim);font-size:11px;margin-top:2px}
 @media(max-width:1000px){#rmodal .rbody{overflow:auto}#rmodal .rgrid{grid-template-columns:1fr;height:auto}#rmodal .rgrid>*{overflow:visible;border-right:0}#rmodal .rrail{flex-direction:row;flex-wrap:wrap}#rmodal .qchip{width:auto}}
-#rmodal .mhead button,#rmodal #rpos{white-space:nowrap}#rmodal .mhead b{min-width:0}
+#rmodal .mhead button,#rmodal #rpos,#rmodal .rlink{white-space:nowrap}#rmodal .rlink{color:var(--acc);font-size:13px;text-decoration:none;margin:0 6px}#rmodal .mhead b{min-width:0}
 #rmodal .rounds{margin-top:12px;border-top:1px solid var(--line);padding-top:10px;font-size:13px}
 #rmodal .rline{margin-bottom:6px;line-height:1.7}
 #rmodal .rd{border:1px solid var(--line);border-radius:8px;margin:5px 0;background:var(--panel2)}
@@ -178,7 +178,7 @@ textarea{width:100%;min-height:64px;resize:vertical;margin-top:12px;background:v
 </main>
 <div id="rmodal" hidden>
   <div class="rbox" role="dialog" aria-label="만들어진 내용">
-    <div class="mhead"><b id="rtitle">만들어진 내용</b><span class="sp"></span><button id="rprev" hidden>◀</button><span id="rpos" class="muted"></span><button id="rnext" hidden>▶</button><button id="rcopy">복사</button><button id="rclose">닫기 (Esc)</button></div>
+    <div class="mhead"><b id="rtitle">만들어진 내용</b><span class="sp"></span><button id="rprev" hidden>◀</button><span id="rpos" class="muted"></span><button id="rnext" hidden>▶</button><a id="rrep" class="rlink" href="#" target="_blank" rel="noopener" hidden title="이 프로젝트의 결과를 한 장의 HTML로 (프린트·저장 가능)">보고서 ↗</a><button id="rcopy">복사</button><button id="rclose">닫기 (Esc)</button></div>
     <div class="rbody" id="rbody"></div>
   </div>
 </div>
@@ -742,6 +742,7 @@ async function renderResult(quiet){
   const id=rids[rix];if(!id)return;
   const pj=pjs.find(x=>projectRunIds(x).includes(id));  // the project this answer belongs to (null for a run outside any project)
   rpid=pj?pj.id:'';
+  $('rrep').hidden=!pj;if(pj)$('rrep').href='/api/projects/'+encodeURIComponent(pj.id)+'/report.html';
   let v,R=null,Q=null,P=null;try{[v,R,Q,P]=await Promise.all([api(`/api/office/runs/${encodeURIComponent(id)}`),api(`/api/office/runs/${encodeURIComponent(id)}/rounds`).catch(()=>null),
     pj?api(`/api/projects/${encodeURIComponent(pj.id)}/questions`).catch(()=>null):null,
     pj?api(`/api/projects/${encodeURIComponent(pj.id)}/posting`).catch(()=>null):null])}catch(e){$('rbody').innerHTML=`<div class="errtxt">${esc(e.message)}</div>`;return}

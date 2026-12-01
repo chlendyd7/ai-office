@@ -12,7 +12,7 @@ from pathlib import Path, PurePath
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 
 from ..core.config import LLMConfig, deep_merge
@@ -27,6 +27,7 @@ from ..core.pricing import load_prices, read_pricing_file
 from ..core.projects import Projects
 from ..core.research import estimate_max_usd as estimate_research_usd, research
 from ..core.store import RunStore
+from ..core import report as report_mod
 from ..core.rounds import history as round_history
 from ..core.summary import derive_status, summarize
 from ..llm.hchat import HChatClient
@@ -1231,6 +1232,28 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             clean(projects.library.update_resource, rid, verified=True)
             projects.attach_resource(project_id, rid, office.match_jd_role)
         return posting_view(project_id)
+
+    @app.get("/api/projects/{project_id}/report.html", response_class=HTMLResponse)
+    def project_report(project_id: str):
+        """The project's results as one self-contained HTML page (no script): the steps, the posting and its requirements, the company facts, and for
+        each question its plan, the answer made and the loop that made it. Built from the record; asks nobody and spends nothing."""
+        view = project_view(project_id)
+        by_id = {d["id"]: d for d in view["deliverables"]}
+        qs = []
+        for q in view["status"]["deliverables"]:
+            run = None
+            if q.get("run_id"):
+                ev = store.read(q["run_id"])
+                sm = summarize(ev)
+                done = sm["status"] != "running"  # a draft still being written is process data, not a result to judge
+                run = {"run_id": q["run_id"], "result": sm["result"]["content"] if sm["result"] and done else None, "stop_reason": sm["stop_reason"] if done else None,
+                       "pass_score": sm["pass_score"], "rounds": round_history(ev) if done else []}
+            d = by_id[q["id"]]
+            qs.append({"id": q["id"], "title": q["title"], "spec": d["spec"], "state": q["state"], "chars": q.get("chars"), "score": q.get("score"), "final": d["final_content"], "run": run})
+        posting = posting_view(project_id)["posting"]
+        data = {"project": view["project"], "status": view["status"], "settings": view["settings"], "cost_usd": view["cost_usd"], "pipeline": view["pipeline"], "brief": view["brief"],
+                "qplan": view["qplan"], "matching": view["matching"], "consistency": view["consistency"], "posting": posting, "questions": qs}
+        return HTMLResponse(report_mod.render(data), headers={"Cache-Control": "no-store"})
 
     @app.get("/api/projects/{project_id}/questions")
     def project_questions(project_id: str):
