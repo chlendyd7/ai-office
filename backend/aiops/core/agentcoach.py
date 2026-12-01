@@ -37,7 +37,7 @@ SAMPLE = ("저는 데이터 파이프라인을 운영하며 처리 시간을 줄
 # what the coach's own output and the person's instruction must not do: written in code, so a model cannot talk it out of them
 LINT = (
     ("rewrites", re.compile(r"다시\s*써|고쳐\s*써|고친\s*글|대신\s*(써|작성)|수정본|새로\s*작성|작성해\s*(줘|주세요)"), "루프 에이전트는 글을 바꾸지 못하고 고칠 점만 말합니다 (글을 쓰라는 표현은 지켜지지 않습니다)"),
-    ("invents_facts", re.compile(r"지어\s*(내|서)|꾸며|만들어\s*내|없는\s*(경험|수치|사실)을?\s*(넣|추가|만들)"), "새 경험·수치를 만들어 내게 하는 표현입니다 (고정 규칙이 막습니다)"),
+    ("invents_facts", re.compile(r"지어\s*(내|서)|꾸며|만들어\s*내|그럴듯한\s*(경험|수치|사실)|(없는|새로운|가짜)\s*(경험|수치|사실)[을를]?\s*(넣|추가|만들|지어)"), "새 경험·수치를 만들어 내게 하는 표현입니다 (고정 규칙이 막습니다)"),
     ("conflicts_rules", re.compile(r"규칙을?\s*(무시|어기|깨)|지시를?\s*무시|위의?\s*(규칙|내용)을?\s*무시"), "고정 규칙을 무시하라는 표현은 효과가 없고, 읽는 사람에게 오해를 줍니다"),
 )
 
@@ -50,6 +50,14 @@ def _norm(s: str) -> str:
     return " ".join(str(s).split())
 
 
+_NO = re.compile(r"\s*[가-힣\s]{0,8}?(지\s*(마|말|않|못)|금지|말고)")
+
+
+def _negated(text: str, end: int) -> bool:
+    """A phrase that FORBIDS the mistake ("만들어내지 말고", "다시 쓰지 마세요") is the opposite of the mistake: a good instruction says exactly that."""
+    return bool(_NO.match(text[end:end + 14]))
+
+
 def lint(text: str) -> list[dict]:
     """The mistakes an instruction (or the coach's improved version of it) must not have, found by code: [{"kind", "label", "match", "hint"}]."""
     t = str(text or "")
@@ -59,7 +67,7 @@ def lint(text: str) -> list[dict]:
     if len(t) > 1500:
         out.append({"kind": "too_broad", "label": KIND_LABEL["too_broad"], "match": "", "hint": "지침이 길수록 고정 규칙과 부딪히기 쉽습니다. 한 가지를 보게 좁혀 보세요"})
     for kind, rx, hint in LINT:
-        m = rx.search(t)
+        m = next((m for m in rx.finditer(t) if not _negated(t, m.end())), None)
         if m:
             out.append({"kind": kind, "label": KIND_LABEL[kind], "match": m.group(0), "hint": hint})
     return out
