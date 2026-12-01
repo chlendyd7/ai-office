@@ -27,7 +27,7 @@ from ..core.pricing import load_prices, read_pricing_file
 from ..core.projects import Projects
 from ..core.research import estimate_max_usd as estimate_research_usd, research
 from ..core.store import RunStore
-from ..core import agents as agents_mod, linkread as linkread_mod, report as report_mod, tools as tools_mod, tools_page as tools_page_mod
+from ..core import agentcoach as coach_mod, agents as agents_mod, linkread as linkread_mod, report as report_mod, tools as tools_mod, tools_page as tools_page_mod
 from ..core.rounds import history as round_history
 from ..core.summary import derive_status, summarize
 from ..llm.hchat import HChatClient
@@ -38,7 +38,7 @@ from ..workflows import REGISTRY
 BACKEND = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).parent / "static"
 PRICING_FILE = BACKEND / "pricing.json"
-INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline", "promptmaker", "custom", "brief", "analyze", "linkread"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
+INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline", "promptmaker", "custom", "brief", "analyze", "linkread", "coach"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
 
 
 class StartReq(BaseModel):
@@ -146,6 +146,17 @@ class FromIntakeReq(BaseModel):
     items: list[IntakeItem] = []
     attach_library: bool = False  # connect all my verified library resources (their default role)
     intake_run_id: str = ""
+
+
+class CoachReq(BaseModel):
+    label: str = ""
+    guidance: str = ""
+    goal: str = ""
+    tools: list[str] = []
+    sample: str = ""  # a text to try the agent on (empty: a built-in sample)
+    model: str = ""  # the model of the agent being tried
+    mode: str = "fake"
+    confirm_real: bool = False
 
 
 class AgentSettingsReq(BaseModel):
@@ -1390,6 +1401,42 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         """Every agent in one list: the built-in model agents, the steps that run tools, and the agents a person added — each with the tools it may
         use now and the tools it could be given."""
         return {"agents": agent_rows(), "tools": [{"key": t.key, "label": t.label, "configurable": t.configurable, "for_custom": t.for_custom} for t in tools_mod.TOOLS]}
+
+    def coach_run(kind: str, req: CoachReq):
+        """The coach's three jobs share their guards: a real call is confirmed with its worst case; the coach's own model and budget are the agent's settings."""
+        if req.mode not in ("fake", "hchat"):
+            raise HTTPException(400, "mode must be 'fake' or 'hchat'")
+        st = office_or_400(OUTBOX_OFFICE).clean_settings(global_defaults())
+        model, budget = st["model_coach"], st["coach_budget_usd"]
+        text = {"check": coach_mod.check_prompt(req.label, req.guidance, req.tools), "draft": coach_mod.draft_prompt(req.goal), "try": req.guidance + req.sample}[kind]
+        used = (req.model or "claude-haiku-4-5") if kind == "try" else model
+        if req.mode == "hchat" and not req.confirm_real:
+            raise HTTPException(400, f"실제 호출은 비용이 듭니다 (코치 {kind}, 모델 {used}, 최악 약 ${coach_mod.estimate_max_usd(used, text, eng.prices)}). confirm_real=true 로 확인해 주세요")
+        common = dict(store=store, llm_factory=eng.llm_factory, prices=eng.prices, mode=req.mode, budget_usd=budget)
+        try:
+            if kind == "check":
+                return coach_mod.check(label=req.label, guidance=req.guidance, tools=req.tools, model=model, **common)
+            if kind == "draft":
+                return coach_mod.draft(goal=req.goal, model=model, **common)
+            return coach_mod.try_agent(label=req.label, guidance=req.guidance, tools=req.tools, sample=req.sample, model=used, **common)
+        except coach_mod.CoachError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/agent-registry/coach/check")
+    def coach_check(req: CoachReq):
+        """The coach reads the instruction of an agent being made: what is wrong with it (each problem quoting the instruction), an improved version, a suggested
+        name and tools. Nothing is saved."""
+        return coach_run("check", req)
+
+    @app.post("/api/agent-registry/coach/draft")
+    def coach_draft(req: CoachReq):
+        """A first agent (name, instruction, tools) from one line of purpose. Nothing is saved."""
+        return coach_run("draft", req)
+
+    @app.post("/api/agent-registry/coach/try")
+    def coach_try(req: CoachReq):
+        """The agent being made, run on a sample text exactly as a loop would run it: the note it would give. Nothing is saved."""
+        return coach_run("try", req)
 
     @app.get("/api/agent-registry/{key}")
     def agent_detail(key: str):

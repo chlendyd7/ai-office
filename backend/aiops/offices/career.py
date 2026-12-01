@@ -123,6 +123,40 @@ def check_loop_settings(st: dict) -> dict:
     return {**st, "loop": loop, "loop_agents": out}
 
 
+MAX_RUBRIC = 8
+
+
+def check_rubric_settings(st: dict) -> dict:
+    """`rubric`: what the reviewer scores (name, weight, what the score looks at); unset means the built-in criteria. A bad entry is refused with the
+    reason. The checks the code makes itself (figures not in the material, the character limit) do not depend on this: they apply whatever is scored."""
+    rb = st.get("rubric")
+    if rb is None:
+        return st
+    if not isinstance(rb, list) or not 1 <= len(rb) <= MAX_RUBRIC:
+        raise ValueError(f"rubric must be a list of 1 to {MAX_RUBRIC} criteria")
+    out, seen = [], set()
+    for n, c in enumerate(rb, 1):
+        if not isinstance(c, dict):
+            raise ValueError(f"평가 기준 {n}: 이름·가중치·설명을 가진 항목이어야 합니다")
+        name = str(c.get("name", "")).strip()
+        if not 1 <= len(name) <= 30:
+            raise ValueError(f"평가 기준 {n}: 이름은 1~30자여야 합니다")
+        if name in seen:
+            raise ValueError(f"평가 기준 이름이 겹칩니다: {name}")
+        try:
+            weight = float(c.get("weight", 1))
+        except (TypeError, ValueError):
+            raise ValueError(f"'{name}': 가중치는 숫자여야 합니다")
+        if not 0 < weight <= 10:
+            raise ValueError(f"'{name}': 가중치는 0보다 크고 10 이하여야 합니다")
+        description = str(c.get("description", "")).strip()
+        if len(description) > 300:
+            raise ValueError(f"'{name}': 설명은 300자까지입니다")
+        seen.add(name)
+        out.append({"name": name, "weight": weight, "description": description})
+    return {**st, "rubric": out}
+
+
 def check_settings(st: dict) -> dict:
     """Validates the structured settings: which built-in steps are on, and the agents a person added. A bad entry is refused with the reason
     (never silently dropped: a person who saved something expects it to be there)."""
@@ -136,7 +170,7 @@ def check_settings(st: dict) -> dict:
         from ..core.agents import custom_ids
         from ..core.tools import check_access
         st = {**st, "tool_access": check_access(st["tool_access"], custom_ids())}
-    st = check_loop_settings(st)
+    st = check_rubric_settings(check_loop_settings(st))
     ca = st.get("custom_agents")
     if ca is None:
         return st
@@ -276,6 +310,8 @@ SETTINGS_FIELDS = [
     {"name": "matching_budget_usd", "label": "매칭표 예산 USD", "type": "decimal", "default": 0.05, "min": 0.005, "max": 1},
     {"name": "model_checker", "label": "문항 간 점검 모델", "type": "text", "default": "claude-haiku-4-5"},
     {"name": "project_budget_usd", "label": "프로젝트 전체 예산 USD (전체 시작이 이 한도 안에서만 진행)", "type": "decimal", "default": 10.0, "min": 0.01, "max": 20},
+    {"name": "model_coach", "label": "에이전트 코치 모델 (지침 점검·초안)", "type": "text", "default": "claude-sonnet-5"},
+    {"name": "coach_budget_usd", "label": "에이전트 코치 예산 USD (호출 하나마다)", "type": "decimal", "default": 0.1, "min": 0.01, "max": 1},
     {"name": "model_promptmaker", "label": "프롬프트 작가 모델", "type": "text", "default": "claude-sonnet-5"},
     {"name": "guidance_researcher", "label": "회사 조사 추가 지침 (비우면 없음)", "type": "textarea", "required": False},
     {"name": "guidance_matcher", "label": "매칭표 추가 지침 (비우면 없음)", "type": "textarea", "required": False},
@@ -285,6 +321,7 @@ SETTINGS_FIELDS = [
     {"name": "tool_access", "label": "도구 권한 (에이전트·단계마다 쓸 수 있는 도구; 비우면 기본)", "type": "json", "required": False},
     {"name": "loop", "label": "루프 순서 (한 라운드가 하는 일: write, review, agent:<id>)", "type": "json", "required": False},
     {"name": "loop_agents", "label": "루프 안에서 일하는 에이전트 (글을 읽고 고칠 점을 말함)", "type": "json", "required": False},
+    {"name": "rubric", "label": "리뷰어 평가 기준 (이름·가중치·무엇을 보는지; 비우면 기본 기준)", "type": "json", "required": False},
     {"name": "prompt_writer", "label": "작성자 프롬프트 (라이브러리: 이름 또는 이름@버전, 비우면 내장)", "type": "text", "required": False},
     {"name": "prompt_reviewer", "label": "심사자 프롬프트 (라이브러리: 이름 또는 이름@버전, 비우면 내장)", "type": "text", "required": False},
 ]
@@ -319,6 +356,11 @@ AGENTS = [
      "reads": "기존 프롬프트, 요청", "writes": "프롬프트 초안",
      "fields": {"model": "model_promptmaker"},
      "prompt": ["aiops.core.promptmaker:HEAD"]},
+    {"key": "coach", "label": "에이전트 코치", "stage": "prompts", "prompt_role": None,
+     "desc": "에이전트를 만들 때 도와줍니다. 지침을 점검해 문제(지침 속 구절을 인용)와 고친 지침·이름·도구를 제안하고, 목적 한 줄로 첫 초안을 만들고, 만든 에이전트를 샘플 글에 시험으로 돌려 보여 줍니다. 제안만 하고 저장은 사람이 합니다.",
+     "reads": "만들려는 에이전트의 이름·지침·도구, 또는 목적 한 줄", "writes": "점검 의견과 개선안, 첫 초안, 시험 결과 (모두 제안)",
+     "fields": {"model": "model_coach", "budget_usd": "coach_budget_usd"},
+     "prompt": ["aiops.core.agentcoach:CHECK_HEAD", "aiops.core.agentcoach:DRAFT_HEAD"]},
     {"key": "writer", "label": "작성자", "stage": "drafting", "prompt_role": "writer",
      "desc": "문항 답변을 씁니다. 내 근거 자료, 회사 이야기, 문항 분석을 받아 쓰고, 심사자의 피드백과 루프 에이전트의 점검 의견대로 고쳐 씁니다. 자료에 없는 사실은 쓰지 않습니다.",
      "reads": "문항, 근거 자료, 회사 이야기, 문항 분석, 피드백", "writes": "답변 초안",
@@ -343,7 +385,7 @@ def run_overrides(s: dict) -> dict:
     if s["mode"] == "hchat":
         llm["models"].update({f"loop:{a['id']}": a["model"] for a in agents})
     return {"llm": llm, "pass_score": s["pass_score"], "max_rounds": s["max_rounds"], "budget_usd": s["budget_usd"],
-            "step_mode": s["step_mode"], "rubric": PROJECT_RUBRIC, **({"loop": s["loop"], "loop_agents": agents} if s.get("loop") else {})}
+            "step_mode": s["step_mode"], "rubric": s.get("rubric") or PROJECT_RUBRIC, **({"loop": s["loop"], "loop_agents": agents} if s.get("loop") else {})}
 
 
 EVIDENCE_CHARS = 6000  # how much of the user's material one prompt carries

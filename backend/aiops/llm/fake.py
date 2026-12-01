@@ -43,6 +43,16 @@ class FakeLLM:
                 return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text), searches=1, queries=["가짜 검색어"],
                                  sources=[{"url": "https://example.com/fake-critic-source", "title": "가짜 출처", "page_age": ""}])
             return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text))
+        if purpose == "coach_check":  # points at the first words of the instruction as "vague", and offers the instruction with one more line (free runs exercise the whole path)
+            g = " ".join(str(meta.get("guidance", "")).split())
+            q = g[:6]
+            text = json.dumps({"summary": "가짜 코치의 점검입니다 (실제 코치가 아닙니다)", "issues": [{"kind": "vague", "quote": q, "why": "가짜 코치: 보는 곳이 넓어 보입니다", "fix": "한 가지로 좁히세요"}] if len(q) >= 2 else [],
+                               "improved": g + "\n(가짜 코치) 보는 곳을 한 가지로 좁혀서 쓰세요.", "suggest": {"label": "가짜 제안 이름", "tools": [], "why": "가짜 이유"}}, ensure_ascii=False)
+            return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text))
+        if purpose == "coach_draft":
+            goal = " ".join(str(meta.get("goal", "")).split())
+            text = json.dumps({"label": "가짜 코치 초안", "guidance": f"(가짜 코치 초안) {goal[:40]}에 대해 글을 읽고, 가장 먼저 고칠 점을 말한다.", "tools": [], "why": "가짜 이유"}, ensure_ascii=False)
+            return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text))
         if purpose == "qplan":  # one card per question built from words really in the question, the first material and the first brief item (so a free run exercises the whole path)
             first_e = " ".join(next(iter(meta.get("evidence") or [{"text": ""}]))["text"].split())[:30]
             first_b = (meta.get("items") or [{}])[0].get("id")
