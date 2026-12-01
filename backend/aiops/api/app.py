@@ -27,7 +27,7 @@ from ..core.pricing import load_prices, read_pricing_file
 from ..core.projects import Projects
 from ..core.research import estimate_max_usd as estimate_research_usd, research
 from ..core.store import RunStore
-from ..core import report as report_mod
+from ..core import report as report_mod, tools as tools_mod, tools_page as tools_page_mod
 from ..core.rounds import history as round_history
 from ..core.summary import derive_status, summarize
 from ..llm.hchat import HChatClient
@@ -1077,6 +1077,8 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         if not subject.get("company"):
             raise HTTPException(400, "조사할 회사가 비어 있습니다")
         st = clean(office.clean_settings, p["settings"])
+        if not tools_mod.allowed(st, "researcher", "web_search"):
+            raise HTTPException(400, tools_mod.denial("researcher", "web_search"))
         if st["mode"] == "hchat" and not req.confirm_real:
             raise HTTPException(400, f"실제 웹 검색은 비용이 듭니다 (검색 {st['research_searches']}회까지, 최대 약 ${estimate_research_usd(st['model_researcher'], st['research_searches'], eng.prices)}). confirm_real=true 로 확인해 주세요")
         out = clean(research, store=store, llm_factory=eng.llm_factory, prices=eng.prices, company=subject["company"], role=subject.get("role", ""),
@@ -1106,6 +1108,8 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         name = (office.research_subject(p).get("company") or "").strip()
         if not name and not req.corp_code:
             raise HTTPException(400, "회사 이름이 비어 있습니다")
+        if not tools_mod.allowed(clean(office.clean_settings, p["settings"]), "company", "dart"):
+            raise HTTPException(400, tools_mod.denial("company", "dart"))
         try:
             out = dart_mod.analyze(name, dart=make_dart(), cache_path=Path(data_dir) / "dart_corp_codes.json", today=date.today(), corp_code=req.corp_code.strip())
         except dart_mod.DartError as e:
@@ -1153,8 +1157,11 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         if st["mode"] == "hchat" and not req.confirm_real:
             raise HTTPException(400, f"실제 호출은 비용이 듭니다 (웹 검색 {st['research_searches']}회 + 고르기 1회, 최대 약 ${brief_estimate(st, facts, business, role, jd, company)}). confirm_real=true 로 확인해 주세요")
         link = {"project_id": project_id}
-        web = brief_mod.gather_web(store=store, llm_factory=eng.llm_factory, prices=eng.prices, company=company, role=role, model=st["model_researcher"], mode=st["mode"],
-                                   max_searches=st["research_searches"], budget_usd=st["research_budget_usd"], link=link)
+        if tools_mod.allowed(st, "briefer", "web_search"):
+            web = brief_mod.gather_web(store=store, llm_factory=eng.llm_factory, prices=eng.prices, company=company, role=role, model=st["model_researcher"], mode=st["mode"],
+                                       max_searches=st["research_searches"], budget_usd=st["research_budget_usd"], link=link)
+        else:  # the brief goes on with what else there is (the DART facts), and says why there is no web
+            web = {"snippets": [], "run_id": "", "cost_usd": 0.0, "warning": tools_mod.denial("briefer", "web_search")}
         sources = brief_mod.sources_of(facts=facts, business=business, snippets=web["snippets"])
         try:
             out = brief_mod.make(store=store, llm_factory=eng.llm_factory, prices=eng.prices, company=company, role=role, jd=jd, sources=sources,
@@ -1232,6 +1239,27 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             clean(projects.library.update_resource, rid, verified=True)
             projects.attach_resource(project_id, rid, office.match_jd_role)
         return posting_view(project_id)
+
+    @app.get("/api/tools")
+    def tools_registry():
+        """Every tool: what it is, whether its key is set (never the key), who may use it by default, and its use so far."""
+        return tools_mod.view({}, store, projects)
+
+    @app.get("/api/projects/{project_id}/tools")
+    def project_tools(project_id: str):
+        """The same registry as this project's settings make it: which consumers may use each tool here."""
+        p = project_or_404(project_id)
+        st = clean(office_or_400(p["office"]).clean_settings, p["settings"])
+        return {**tools_mod.view(st, store, projects), "access": tools_mod.access_of(st)}
+
+    @app.get("/tools", response_class=HTMLResponse)
+    def tools_page():
+        """The registry and every project's access as one plain HTML page (no script)."""
+        rows = []
+        for p in projects.list_projects():
+            full = project_or_404(p["id"])
+            rows.append({"id": p["id"], "title": p["title"], "access": tools_mod.access_of(clean(office_or_400(full["office"]).clean_settings, full["settings"]))})
+        return HTMLResponse(tools_page_mod.render(tools_mod.view({}, store, projects), rows), headers={"Cache-Control": "no-store"})
 
     @app.get("/api/projects/{project_id}/report.html", response_class=HTMLResponse)
     def project_report(project_id: str):
@@ -1393,6 +1421,8 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 return {"will": "skip", "reason": "공시 정보가 이미 있음", "est_usd": 0.0}
             if not (office.research_subject(p).get("company") or "").strip():
                 return {"will": "skip", "reason": "회사 이름이 비어 있음", "est_usd": 0.0}
+            if not tools_mod.allowed(st, "company", "dart"):
+                return {"will": "skip", "reason": tools_mod.denial("company", "dart"), "est_usd": 0.0}
             if not dart_ready():
                 return {"will": "skip", "reason": "DART 인증키가 없음 (backend/.env 의 DART_API_KEY)", "est_usd": 0.0}
             return {"will": "run", "reason": "", "est_usd": 0.0}  # free: the API costs nothing and no model is used
@@ -1456,6 +1486,8 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             return {"outcome": "done", "note": f"문항 {out['cards']}개 분석 (인용 확인됨)"}
 
         def research_plan():
+            if not tools_mod.allowed(st, "researcher", "web_search"):
+                return {"will": "skip", "reason": tools_mod.denial("researcher", "web_search"), "est_usd": 0.0}
             if project_facts(pid)["research"] != "none":
                 return {"will": "skip", "reason": "조사 글이 이미 있음", "est_usd": 0.0}
             return {"will": "run", "reason": "", "est_usd": usd(estimate_research_usd(st["model_researcher"], st["research_searches"], eng.prices))}

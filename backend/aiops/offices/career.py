@@ -130,6 +130,9 @@ def check_settings(st: dict) -> dict:
     if on is not None:
         if not isinstance(on, dict) or any(k not in BUILTIN_STEPS or not isinstance(v, bool) for k, v in on.items()):
             raise ValueError(f"pipeline_enabled must map step names ({', '.join(BUILTIN_STEPS)}) to true/false")
+    if st.get("tool_access") is not None:
+        from ..core.tools import check_access
+        st = {**st, "tool_access": check_access(st["tool_access"])}
     st = check_loop_settings(st)
     ca = st.get("custom_agents")
     if ca is None:
@@ -276,6 +279,7 @@ SETTINGS_FIELDS = [
     {"name": "guidance_checker", "label": "문항 간 점검 추가 지침 (비우면 없음)", "type": "textarea", "required": False},
     {"name": "pipeline_enabled", "label": "전체 시작의 단계 켜기/끄기", "type": "json", "required": False},
     {"name": "custom_agents", "label": "추가한 에이전트", "type": "json", "required": False},
+    {"name": "tool_access", "label": "도구 권한 (에이전트·단계마다 쓸 수 있는 도구; 비우면 기본)", "type": "json", "required": False},
     {"name": "loop", "label": "루프 순서 (한 라운드가 하는 일: write, review, agent:<id>)", "type": "json", "required": False},
     {"name": "loop_agents", "label": "루프 안에서 일하는 에이전트 (글을 읽고 고칠 점을 말함)", "type": "json", "required": False},
     {"name": "prompt_writer", "label": "작성자 프롬프트 (라이브러리: 이름 또는 이름@버전, 비우면 내장)", "type": "text", "required": False},
