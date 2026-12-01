@@ -97,6 +97,18 @@ textarea{width:100%;min-height:64px;resize:vertical;margin-top:12px;background:v
 #rmodal .kv .src{color:var(--dim);font-size:12px}#rmodal .kv a{color:var(--acc)}
 #rmodal .kv .how{color:var(--dim)}
 #rmodal .look{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:0 9px;margin:2px 4px 2px 0;font-size:12px}
+#rmodal details.post{border:1px solid var(--line);border-radius:8px;background:var(--panel2);padding:8px 10px;margin-bottom:14px}
+#rmodal details.post>summary{cursor:pointer;font-size:13px}
+#rmodal details.post textarea{margin-top:8px;min-height:120px;font-size:13px}
+#rmodal .req{list-style:none;margin:0 0 10px;padding:0}
+#rmodal .req li{border-top:1px solid var(--line);padding:7px 0}
+#rmodal .req .mk{display:inline-block;width:1.3em;font-weight:700}
+#rmodal .req .ok .mk{color:var(--done)}#rmodal .req .gap .mk{color:var(--err)}
+#rmodal .req textarea{min-height:48px;margin-top:4px;font-size:13px}
+#rmodal .pbtn{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+#rmodal .pbtn button{padding:4px 12px;font-size:12px}
+#rmodal .pbtn .go{background:var(--work);color:#14121a;border:0}
+#rmodal #pmsg{font-size:12px;color:var(--dim)}
 #rmodal .qhint{font-size:11px;color:var(--dim);border-top:1px solid var(--line);padding-top:8px;margin-top:6px}
 #rmodal .qchip{display:block;text-align:left;width:100%;padding:7px 10px;white-space:normal;font-size:12px;line-height:1.45}
 #rmodal .qchip small{display:block;color:var(--dim);font-size:11px;margin-top:2px}
@@ -494,8 +506,8 @@ const REASON={passed:'기준 점수를 통과했습니다',max_rounds:'라운드
 const DEC={approve:'승인',continue:'계속',revise:'수정 요청',reject:'반려'};
 let cur=null,manual=false,lastKey='',es=null;
 
-async function api(path,body){
-  const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+async function api(path,body,method){
+  const r=await fetch(path,body===undefined?{}:{method:method||'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
   const j=await r.json().catch(()=>({}));
   if(!r.ok)throw new Error(typeof j.detail==='string'?j.detail:JSON.stringify(j.detail||r.status));
   return j;
@@ -664,7 +676,22 @@ $('detail').onclick=async e=>{
   catch(err){$('derr').textContent=err.message;btns.forEach(b=>b.disabled=false)}
 };
 /* popup: what was made, read and decided on the spot (no hunting for it in the pane below the canvas) */
-let rids=[],rix=0,rtimer=0,openR=new Set(),rtouched=false,rver=null,rrounds=[];  // rver: the round being looked at (null = the made, latest one)
+let rids=[],rix=0,rtimer=0,openR=new Set(),rtouched=false,rver=null,rrounds=[],rpid='',pdraft={};  // pdraft: text typed into the posting / answer boxes but not saved yet  // rver: the round being looked at (null = the made, latest one)
+/* the posting as the project holds it, the requirements made of it (duties, qualifications, preferences) and the answers for what is missing: all editable */
+function postingHtml(P,pj){
+  if(!P||!pj)return'';
+  const m=P.matching,reqs=m?m.requirements:[],gaps=reqs.filter(r=>r.status==='gap'),stale=(m&&m.stale)||P.qplan_stale;
+  const post=P.posting[0],txt=pdraft['p:'+pj.id]!=null?pdraft['p:'+pj.id]:(post?post.text:'');
+  const row=r=>{const gap=r.status==='gap',ans=pdraft['a:'+pj.id+':'+r.requirement]??(m.answers[r.requirement]||'');
+    return`<li class="${gap?'gap':'ok'}"><span class="mk">${gap?'✗':'✓'}</span><b>${esc(r.requirement)}</b>${r.jd_quote?`<div class="src">공고: <q>${esc(r.jd_quote)}</q></div>`:''}
+      ${gap?`<div class="how">${esc(r.ask||'이 요구사항에 대한 내 경험이 자료에 없습니다')}</div><textarea class="ans" data-req="${esc(r.requirement)}" placeholder="이 요구사항에 대한 내 경험을 적어 주세요 (사실만)">${esc(ans)}</textarea>`
+        :r.evidence.map(e=>`<div class="how">내 자료: <q>${esc(e.quote)}</q> — ${esc(e.res_name)}</div>`).join('')}</li>`};
+  return`<details class="post" open><summary><b>공고·요구사항</b> <span class="src">${reqs.length?`요구사항 ${reqs.length}개 · 근거 없음 ${gaps.length}개`:'매칭표 없음'}${stale?' · <span class="dn">낡음</span>':''}</span></summary>
+    <textarea id="posting" placeholder="공고 내용을 붙여넣으세요 (담당업무·자격요건·우대사항 …)">${esc(txt)}</textarea>
+    <div class="pbtn"><button data-act="posting-save">공고 저장</button>${stale||!reqs.length?'<button class="go" data-act="reanalyze">다시 분석 (매칭표·문항 분석)</button>':''}<span id="pmsg"></span></div>
+    ${reqs.length?`<div class="kv" style="margin-top:12px"><b>공고에서 뽑은 요구사항 (담당업무·자격요건·우대사항)</b></div><ul class="req">${reqs.map(row).join('')}</ul>${gaps.length?'<div class="pbtn"><button data-act="ans-save">내 답 저장</button></div>':''}`:'<div class="how" style="margin-top:8px">공고를 저장한 뒤 [다시 분석]을 누르면 요구사항 표가 만들어집니다.</div>'}
+  </details>`;
+}
 /* how this question is understood and how the company is carried into it (the plan of the question; quotes in it were checked by the server) */
 const safeUrl=u=>/^https?:\/\//.test(u||'')?u:'';
 function planHtml(Q,d){
@@ -710,13 +737,17 @@ function openProjectRun(runId,p){  // the popup holds ONE project: its arrows wa
   if(!p)return openResult([runId],0);
   const ids=projectRunIds(p);openResult(ids,Math.max(0,ids.indexOf(runId)));
 }
-async function renderResult(){
+async function renderResult(quiet){
   clearTimeout(rtimer);
   const id=rids[rix];if(!id)return;
   const pj=pjs.find(x=>projectRunIds(x).includes(id));  // the project this answer belongs to (null for a run outside any project)
-  let v,R=null,Q=null;try{[v,R,Q]=await Promise.all([api(`/api/office/runs/${encodeURIComponent(id)}`),api(`/api/office/runs/${encodeURIComponent(id)}/rounds`).catch(()=>null),
-    pj?api(`/api/projects/${encodeURIComponent(pj.id)}/questions`).catch(()=>null):null])}catch(e){$('rbody').innerHTML=`<div class="errtxt">${esc(e.message)}</div>`;return}
+  rpid=pj?pj.id:'';
+  let v,R=null,Q=null,P=null;try{[v,R,Q,P]=await Promise.all([api(`/api/office/runs/${encodeURIComponent(id)}`),api(`/api/office/runs/${encodeURIComponent(id)}/rounds`).catch(()=>null),
+    pj?api(`/api/projects/${encodeURIComponent(pj.id)}/questions`).catch(()=>null):null,
+    pj?api(`/api/projects/${encodeURIComponent(pj.id)}/posting`).catch(()=>null):null])}catch(e){$('rbody').innerHTML=`<div class="errtxt">${esc(e.message)}</div>`;return}
   if(id!==rids[rix]||$('rmodal').hidden)return;
+  const ae=document.activeElement;
+  if(quiet&&ae&&ae.closest&&ae.closest('.rplan')&&/^(TEXTAREA|INPUT)$/.test(ae.tagName)){rtimer=setTimeout(()=>renderResult(true),2000);return}  // someone is typing in the posting or an answer: do not redraw under them
   const sc=v.score,step=v.stop_reason==='step',typing=document.activeElement&&document.activeElement.id==='rcomment';
   $('rtitle').textContent=firstLine(v.job||v.workflow);
   rrounds=R?R.rounds.filter(r=>r.draft):[];
@@ -743,11 +774,11 @@ async function renderResult(){
   const dl=pj?pj.status.deliverables.find(d=>d.run_id===id):null;
   const rail=rids.map((rid,i)=>{const d=pj?pj.status.deliverables.find(x=>x.run_id===rid):null;
     return `<button class="qchip${i===rix?' on':''}" data-q="${i}">문항 ${i+1}${d?` · ${esc(QST[d.state]||d.state)}`:''}<small>${esc(firstLine(d?d.title:'').slice(0,34))}</small></button>`}).join('');
-  const page=`<div class="rgrid"><nav class="rrail">${rail}</nav><section class="rplan">${planHtml(Q,dl)}</section><section class="rwork">${h}</section></div>`;
+  const page=`<div class="rgrid"><nav class="rrail">${rail}</nav><section class="rplan">${postingHtml(P,pj)}${planHtml(Q,dl)}</section><section class="rwork">${h}</section></div>`;
   const keep=['.rplan','.rwork'].map(sel=>{const e=$('rbody').querySelector(sel);return e?e.scrollTop:0});
   if(typing){const c=$('rcomment').value;$('rbody').innerHTML=page;if($('rcomment'))$('rcomment').value=c}else $('rbody').innerHTML=page;
   ['.rplan','.rwork'].forEach((sel,i)=>{const e=$('rbody').querySelector(sel);if(e)e.scrollTop=keep[i]});  // a refresh while it is being written must not throw the reader back to the top
-  if(v.status==='running')rtimer=setTimeout(renderResult,2000);
+  if(v.status==='running')rtimer=setTimeout(()=>renderResult(true),2000);
 }
 $('rbody').addEventListener('toggle',e=>{const d=e.target.closest('details.rd');if(!d)return;rtouched=true;const n=+d.dataset.r;if(d.open)openR.add(n);else openR.delete(n)},true);
 function openResult(ids,i){if(!ids||!ids.length)return;rids=ids;rix=i||0;rver=null;openR=new Set();rtouched=false;$('rbody').innerHTML='';$('rmodal').hidden=false;renderResult()}
@@ -758,7 +789,32 @@ const stepVer=d=>{const last=rrounds.length?rrounds[rrounds.length-1].round:0,cu
   if(j<0||j>=rrounds.length)return;rver=j===rrounds.length-1?null:rrounds[j].round;renderResult()};
 $('rprev').onclick=()=>stepVer(-1);$('rnext').onclick=()=>stepVer(1);
 $('rcopy').onclick=async()=>{const t=$('rtext');if(!t)return;try{await navigator.clipboard.writeText(t.dataset.plain||t.textContent);$('rcopy').textContent='복사됨'}catch(e){$('rcopy').textContent='복사 못 함'}setTimeout(()=>{$('rcopy').textContent='복사'},1500)};
+$('rbody').addEventListener('input',e=>{const t=e.target;
+  if(t.id==='posting')pdraft['p:'+rpid]=t.value;else if(t.classList&&t.classList.contains('ans'))pdraft['a:'+rpid+':'+t.dataset.req]=t.value});
+const pmsg=t=>{const e=$('pmsg');if(e)e.textContent=t};
+async function postingAct(act,btn){
+  const pid=rpid;if(!pid)return;
+  try{
+    if(act==='posting-save'){
+      btn.disabled=true;await api(`/api/projects/${encodeURIComponent(pid)}/posting`,{text:$('posting').value},'PUT');
+      delete pdraft['p:'+pid];await renderResult();pmsg('공고를 저장했습니다. 매칭표·문항 분석이 낡았으니 [다시 분석]을 눌러 주세요.');
+    }else if(act==='ans-save'){
+      btn.disabled=true;const answers={};document.querySelectorAll('#rbody .ans').forEach(t=>{answers[t.dataset.req]=t.value});
+      await api(`/api/projects/${encodeURIComponent(pid)}/matching/answers`,{answers},'PUT');
+      Object.keys(pdraft).filter(k=>k.startsWith('a:'+pid+':')).forEach(k=>delete pdraft[k]);await renderResult();pmsg('내 답을 저장했습니다. 다음 작성부터 근거 자료로 쓰입니다.');
+    }else if(act==='reanalyze'){
+      const P=await api(`/api/projects/${encodeURIComponent(pid)}/posting`),real=P.mode==='hchat';
+      if(real&&!confirm('실제 호출로 매칭표와 문항 분석을 다시 만듭니다 (과금, 보통 몇 센트). 진행할까요?'))return;
+      btn.disabled=true;pmsg('매칭표 만드는 중…');
+      await api(`/api/projects/${encodeURIComponent(pid)}/matching`,{confirm_real:real});
+      pmsg('문항 분석 만드는 중…');
+      await api(`/api/projects/${encodeURIComponent(pid)}/questions/plan`,{confirm_real:real});
+      await renderResult();pmsg('다시 분석했습니다. 이미 쓴 글은 [수정 요청]으로 새 분석을 반영해 고칠 수 있습니다.');
+    }
+  }catch(err){btn.disabled=false;pmsg('안 됨: '+err.message)}
+}
 $('rbody').onclick=async e=>{
+  if(e.target.dataset.act)return postingAct(e.target.dataset.act,e.target);
   if(e.target.dataset.q!==undefined){rix=+e.target.dataset.q;rver=null;openR=new Set();rtouched=false;return renderResult()}
   const d=e.target.dataset.rd;if(!d)return;
   const btns=$('rbody').querySelectorAll('button');btns.forEach(b=>{b.disabled=true});e.target.textContent='…';

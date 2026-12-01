@@ -168,6 +168,10 @@ class PipelineReq(BaseModel):
     confirm_real: bool = False  # a real run costs money: it must be asked for on purpose
 
 
+class PostingReq(BaseModel):
+    text: str  # the job posting as the person pasted or corrected it
+
+
 class AnswersReq(BaseModel):
     answers: dict[str, str]  # requirement -> what the applicant says about it (empty = no answer)
 
@@ -1192,6 +1196,41 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         except qplan_mod.PlanError as e:
             raise HTTPException(400, str(e))
         return {"run_id": out["run_id"], "cards": len(out["cards"]), "dropped": out["dropped"], "warnings": out["warnings"], "cost_usd": out["cost_usd"]}
+
+    def posting_view(project_id: str) -> dict:
+        p = project_or_404(project_id)
+        office = office_or_400(p["office"])
+        if not office.match_jd_role:
+            raise HTTPException(400, f"office {office.key!r} has no job posting")
+        jd_rs, _ = match_material(p, office)
+        f = project_facts(project_id)
+        return {"mode": clean(office.clean_settings, p["settings"])["mode"], "posting": [{"id": r["id"], "name": r["name"], "text": r["text"]} for r in jd_rs],
+                "matching": f["matching"], "qplan_stale": bool(f["qplan"].get("stale"))}
+
+    @app.get("/api/projects/{project_id}/posting")
+    def project_posting(project_id: str):
+        """The job posting as the project holds it (what duties, requirements and preferences were written), with the requirements the matching
+        table made of it and what the applicant has answered. Asks nobody."""
+        return posting_view(project_id)
+
+    @app.put("/api/projects/{project_id}/posting")
+    def project_posting_save(project_id: str, req: PostingReq):
+        """The person pastes or corrects the posting. It is theirs, so it counts as checked. The matching table and the question analysis
+        notice the change by themselves (they are out of date until made again)."""
+        p = project_or_404(project_id)
+        office = office_or_400(p["office"])
+        if not office.match_jd_role:
+            raise HTTPException(400, f"office {office.key!r} has no job posting")
+        if not req.text.strip():
+            raise HTTPException(400, "공고 내용이 비어 있습니다")
+        own = [r for r in projects.list_project_resources(project_id) if r["role"] == office.match_jd_role and r["owner_project_id"] == project_id]
+        if own:
+            clean(projects.library.update_resource, own[0]["id"], text=req.text, verified=True)
+        else:
+            rid = clean(projects.add_own_resource, project_id, "공고 (직접 입력)", req.text, office.match_jd_role, source_name="paste", source_type="paste")
+            clean(projects.library.update_resource, rid, verified=True)
+            projects.attach_resource(project_id, rid, office.match_jd_role)
+        return posting_view(project_id)
 
     @app.get("/api/projects/{project_id}/questions")
     def project_questions(project_id: str):

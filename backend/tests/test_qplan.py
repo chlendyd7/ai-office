@@ -273,3 +273,46 @@ def test_the_analysis_is_skipped_when_it_is_already_there_and_unchanged(client):
     plan = client.get(f"/api/projects/{pid}/pipeline").json()
     step = next(s for s in plan["steps"] if s["key"] == "analyze")
     assert step["will"] == "skip" and "이미 있음" in step["reason"]
+
+
+# ---- the job posting, shown and editable ----
+def test_the_posting_is_shown_whole_with_the_requirements_made_of_it(client):
+    pid = project(client)
+    client.post(f"/api/projects/{pid}/matching", json={})
+    out = client.get(f"/api/projects/{pid}/posting").json()
+    assert out["posting"][0]["text"] == JD and out["posting"][0]["name"] == "공고" and out["mode"] == "fake"
+    m = out["matching"]
+    assert m["requirements"] and m["stale"] is False and {"requirement", "jd_quote", "status", "ask"} <= set(m["requirements"][0])
+    assert client.get("/api/projects/nope/posting").status_code == 404
+
+
+def test_a_corrected_posting_is_saved_as_checked_and_makes_the_matching_and_the_analysis_out_of_date(client):
+    pid = project(client)
+    client.post(f"/api/projects/{pid}/matching", json={})
+    client.post(f"/api/projects/{pid}/questions/plan", json={})
+    new = JD + "\n우대사항: Oracle 연계 개발"
+    out = client.put(f"/api/projects/{pid}/posting", json={"text": new}).json()
+    assert out["posting"][0]["text"] == new and out["matching"]["stale"] is True and out["qplan_stale"] is True
+    res = next(r for r in client.get(f"/api/projects/{pid}").json()["resources"] if r["role"] == "brief")
+    assert res["review_status"] == "verified"  # a person wrote it: no review queue in between
+    assert client.post(f"/api/projects/{pid}/matching", json={}).status_code == 200  # a table can be made again at once
+    assert client.get(f"/api/projects/{pid}/posting").json()["matching"]["stale"] is False
+
+
+def test_a_posting_can_be_pasted_where_there_was_none_and_an_empty_one_is_refused(client):
+    pid = client.post("/api/projects", json={"office": "career", "brief": {"company": "A사", "role": "개발"}}).json()["project"]["id"]
+    assert client.get(f"/api/projects/{pid}/posting").json()["posting"] == []
+    assert client.put(f"/api/projects/{pid}/posting", json={"text": "   "}).status_code == 400
+    out = client.put(f"/api/projects/{pid}/posting", json={"text": "담당업무\n- ERP 운영"}).json()
+    assert [r["text"] for r in out["posting"]] == ["담당업무\n- ERP 운영"]
+    again = client.put(f"/api/projects/{pid}/posting", json={"text": "담당업무\n- ERP 운영 및 개발"}).json()
+    assert len(again["posting"]) == 1 and again["posting"][0]["text"].endswith("개발")  # the same resource edited, not a second one
+
+
+def test_an_answer_to_a_requirement_without_evidence_is_kept_and_read_back(client):
+    pid = project(client)
+    client.put(f"/api/projects/{pid}/posting", json={"text": "\n".join([JD, "우대사항: Oracle 연계 개발", "우대사항: Nexacro 어드민"])})  # the free matcher finds support for the first line only
+    client.post(f"/api/projects/{pid}/matching", json={})
+    req = next(r for r in client.get(f"/api/projects/{pid}/posting").json()["matching"]["requirements"] if r["status"] == "gap")["requirement"]
+    client.put(f"/api/projects/{pid}/matching/answers", json={"answers": {req: "Oracle로 DB 연계 개발을 2년 했다"}})
+    assert client.get(f"/api/projects/{pid}/posting").json()["matching"]["answers"] == {req: "Oracle로 DB 연계 개발을 2년 했다"}
