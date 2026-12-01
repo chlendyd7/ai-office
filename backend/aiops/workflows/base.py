@@ -14,6 +14,7 @@ from ..core.metered import MeteredLLM
 PASSED = "passed"
 MAX_ROUNDS = "max_rounds"
 BUDGET_EXCEEDED = "budget_exceeded"
+STOPPED = "stopped"  # a person stopped the run: it ends after the call in progress and waits for their decision
 STEP = "step"  # one round done; paused for a human because cfg.step_mode is on
 
 

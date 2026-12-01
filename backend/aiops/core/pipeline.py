@@ -84,6 +84,8 @@ def run_pipeline(*, store: RunStore, project_id: str, steps: list[dict], stop: t
                 break
     except StopPipeline as e:
         status, reason, message = "pipeline_stopped", e.reason, str(e)
+    if status == "pipeline_done" and stop.is_set():  # the last step ended because it was stopped, not because its work was done
+        status, reason, message = "pipeline_stopped", "stopped", "사용자가 중지했습니다"
     if message:
         store.append(run_id, "error" if status == "failed" else "step_note", **({"message": message} if status == "failed" else {"text": message}))
     store.append(run_id, "run_finished", status=status, reason=reason)

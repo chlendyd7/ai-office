@@ -286,7 +286,7 @@ select{width:100%;background:var(--panel2);border:1px solid var(--line);border-r
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const STATUS = {running:'실행 중', awaiting_approval:'승인 대기', approved:'승인됨', rejected:'반려됨', failed:'실패', converted:'변환 완료', researched:'조사 완료', matched:'분석 완료', extracted:'읽기 완료'};
-const REASON = {passed:'통과', max_rounds:'라운드 상한', budget_exceeded:'예산 초과', step:'라운드 완료 (단계 승인)'};
+const REASON = {passed:'통과', max_rounds:'라운드 상한', stopped:'사람이 멈췄습니다',budget_exceeded:'예산 초과', step:'라운드 완료 (단계 승인)'};
 const fmt = n => Number(n).toLocaleString();
 let cur = null, es = null, events = [], summary = null, tab = 'final';
 const openSeqs = new Set();

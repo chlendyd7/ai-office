@@ -502,7 +502,7 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const STATUS={running:'작업 중',awaiting_approval:'결정 대기',approved:'승인됨',rejected:'반려됨',failed:'실패'};
 const SCOL={running:'var(--work)',awaiting_approval:'var(--acc)',approved:'var(--done)',rejected:'var(--err)',failed:'var(--err)'};
-const REASON={passed:'기준 점수를 통과했습니다',max_rounds:'라운드 상한에 도달했습니다 (기준 미달)',budget_exceeded:'예산 한도에 도달해 중단했습니다',step:'라운드가 끝났습니다 (단계 승인 모드)'};
+const REASON={passed:'기준 점수를 통과했습니다',max_rounds:'라운드 상한에 도달했습니다 (기준 미달)',stopped:'사람이 멈췄습니다',budget_exceeded:'예산 한도에 도달해 중단했습니다',step:'라운드가 끝났습니다 (단계 승인 모드)'};
 const DEC={approve:'승인',continue:'계속',revise:'수정 요청',reject:'반려'};
 let cur=null,manual=false,lastKey='',es=null;
 
@@ -760,7 +760,7 @@ async function renderResult(quiet){
   $('rprev').title='앞 라운드의 글';$('rnext').title='뒤 라운드의 글 (끝까지 가면 만들어진 글)';
   $('rpos').textContent=rrounds.length>1?`R${cur}/${last} · ${old?'이전 글':'만들어진 글'}`:'';
   const text=tidy(v.result),viewed=old?rrounds.find(r=>r.round===cur):null;
-  let h=`<div class="rmeta"><span class="chip" style="--c:${SCOL[v.status]}">${STATUS[v.status]||v.status}</span>${sc?`<span><b>${sc.total}</b>점 (기준 ${sc.pass_score})</span>`:''}<span>${v.rounds}라운드</span><span>$${v.usage.cost_usd.toFixed(3)}</span></div>
+  let h=`${v.status==='running'?'<div class="note" style="margin:0 0 10px"><button class="bad sm" data-stop>멈추기</button> 쓰는 중입니다. 멈추면 지금 호출이 끝난 뒤 더 부르지 않고, 그때까지의 글이 남아 결정을 기다립니다.</div>':''}<div class="rmeta"><span class="chip" style="--c:${SCOL[v.status]}">${STATUS[v.status]||v.status}</span>${sc?`<span><b>${sc.total}</b>점 (기준 ${sc.pass_score})</span>`:''}<span>${v.rounds}라운드</span><span>$${v.usage.cost_usd.toFixed(3)}</span></div>
     <div class="rq" title="${esc(v.question)}">${esc(firstLine(v.question))}</div>`;
   if(viewed&&viewed.vs_final)h+=`<div class="cmp">R${cur} → 만들어진 글(R${last}) 비교 · <span class="dn">빨강</span> = 이 글에만 있던 것(만들어진 글에서 빠짐) · <span class="up">초록</span> = 만들어진 글에서 새로 생긴 것</div>
     <div class="result" id="rtext" data-plain="${esc(tidy(viewed.draft))}">${viewed.vs_final.parts.map(x=>x.op==='same'?`<span class="same">${esc(x.text)}</span>`:`<${x.op==='add'?'ins':'del'}>${esc(x.text)}</${x.op==='add'?'ins':'del'}>`).join(' ')}</div>`;
@@ -815,6 +815,7 @@ async function postingAct(act,btn){
   }catch(err){btn.disabled=false;pmsg('안 됨: '+err.message)}
 }
 $('rbody').onclick=async e=>{
+  if(e.target.dataset.stop!==undefined){e.target.disabled=true;try{await api(`/api/runs/${encodeURIComponent(rids[rix])}/stop`,{});e.target.textContent='멈추는 중…'}catch(err){e.target.textContent='안 됨: '+err.message}return}
   if(e.target.dataset.act)return postingAct(e.target.dataset.act,e.target);
   if(e.target.dataset.q!==undefined){rix=+e.target.dataset.q;rver=null;openR=new Set();rtouched=false;return renderResult()}
   const d=e.target.dataset.rd;if(!d)return;

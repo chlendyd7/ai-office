@@ -5,11 +5,12 @@ AI may run loops; only a human decision finalizes a run.
 from __future__ import annotations
 
 import logging
+import threading
 
 from typing import Callable
 
 from ..llm.factory import make_llm
-from ..workflows.base import BUDGET_EXCEEDED, Workflow, PassContext
+from ..workflows.base import BUDGET_EXCEEDED, PASSED, STOPPED, Workflow, PassContext
 from .config import RunConfig, deep_merge
 from .metered import MeteredLLM
 from .store import RunStore
@@ -32,6 +33,8 @@ class Engine:
         self.workflows = workflows
         self.llm_factory = llm_factory
         self.prices = prices or {}  # verified per-model prices; become part of each run's config snapshot
+        self._active: dict[str, threading.Event] = {}  # run id -> the flag that stops it (only while a pass is running in THIS process)
+        self._active_lock = threading.Lock()
         self.on_approved: Callable[[str], None] | None = None  # called with the run id once a human has approved it (the app files the result)
 
     def validate(self, workflow: str, overrides: dict | None = None) -> RunConfig:
@@ -95,12 +98,35 @@ class Engine:
         else:  # continue | revise: another pass
             self.run_pass(run_id, feedback=comment or None)
 
+    def is_active(self, run_id: str) -> bool:
+        with self._active_lock:
+            return run_id in self._active
+
+    def stop(self, run_id: str) -> None:
+        """Ask a running pass to stop: no new call is sent, the call in progress finishes, the run keeps its newest draft and waits for a person
+        (approve, revise, or reject) like any run whose loop has ended. Only a pass running in this process can be stopped."""
+        with self._active_lock:
+            flag = self._active.get(run_id)
+        if flag is None:
+            raise GateError(f"run {run_id} is not running here (nothing to stop)")
+        flag.set()
+
     def run_pass(self, run_id: str, feedback: str | None = None) -> None:
+        stop = threading.Event()
+        with self._active_lock:
+            self._active[run_id] = stop
+        try:
+            self._run_pass(run_id, feedback, stop)
+        finally:
+            with self._active_lock:
+                self._active.pop(run_id, None)
+
+    def _run_pass(self, run_id: str, feedback: str | None, stop: threading.Event) -> None:
         events = self.store.read(run_id)
         started = events[0]
         cfg = RunConfig.model_validate(started["config"])
         spent = sum(e["cost_usd"] for e in events if e["type"] == "llm_call")
-        llm = MeteredLLM(self.llm_factory(cfg.llm), self.store, run_id, cfg, spent_usd=spent)
+        llm = MeteredLLM(self.llm_factory(cfg.llm), self.store, run_id, cfg, spent_usd=spent, stop=stop)
         ctx = PassContext(
             cfg=cfg,
             input=started["input"],
@@ -115,5 +141,7 @@ class Engine:
             self.store.append(run_id, "error", message=f"{type(e).__name__}: {e}")
             self.store.append(run_id, "run_finished", status="failed", reason="error")
             return
+        if stop.is_set() and reason != PASSED:  # a draft that passed while the button was pressed is just a passed draft
+            reason = STOPPED
         self.store.append(run_id, "loop_stopped", reason=reason)
         self.store.append(run_id, "gate_opened", reason=reason)

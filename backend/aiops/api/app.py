@@ -27,7 +27,7 @@ from ..core.pricing import load_prices, read_pricing_file
 from ..core.projects import Projects
 from ..core.research import estimate_max_usd as estimate_research_usd, research
 from ..core.store import RunStore
-from ..core import linkread as linkread_mod, report as report_mod, tools as tools_mod, tools_page as tools_page_mod
+from ..core import agents as agents_mod, linkread as linkread_mod, report as report_mod, tools as tools_mod, tools_page as tools_page_mod
 from ..core.rounds import history as round_history
 from ..core.summary import derive_status, summarize
 from ..llm.hchat import HChatClient
@@ -146,6 +146,18 @@ class FromIntakeReq(BaseModel):
     items: list[IntakeItem] = []
     attach_library: bool = False  # connect all my verified library resources (their default role)
     intake_run_id: str = ""
+
+
+class AgentToolsReq(BaseModel):
+    tools: list[str]
+
+
+class CustomAgentReq(BaseModel):
+    label: str | None = None
+    guidance: str | None = None
+    model: str | None = None
+    tools: list[str] | None = None
+    budget_usd: float | None = None
 
 
 class OutboxUrlReq(BaseModel):
@@ -277,6 +289,8 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
     make_dart = dart_factory or (lambda: dart_mod.Dart(os.environ.get("DART_API_KEY", "")))
     fetch_link = link_fetch or linkread_mod.read  # (url) -> what the link holds; tests and browser checks pass a fake one: no network
     store = eng.store
+    agents_reg = agents_mod.AgentRegistry(Path(data_dir) / "agents.json")  # which tools each agent may use, and the agents a person added (global, not per project)
+    agents_mod.CURRENT = agents_reg
     eng.recover_interrupted()  # runs left "running" by a previous process would block the Office and the queue forever
     queue = JobQueue(store.db)  # run record and queue share one database file
     worker = Worker(eng, queue, interval=worker_interval)  # always starts paused, even if jobs are queued
@@ -757,6 +771,14 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
     pipelines: dict[str, dict] = {}  # project id -> {"stop": Event}: the pipelines running in THIS process
     pipelines_lock = threading.Lock()
 
+    def settings_for_view(office, raw: dict) -> dict:
+        """The settings a screen shows. A project must always open, even when its loop names an agent that has gone missing (the registry file was lost):
+        then the loop is shown as the default one with the problem written beside it, so it can be mended; starting work is refused with the reason."""
+        try:
+            return office.clean_settings(raw)
+        except ValueError as e:
+            return {**office.clean_settings({k: v for k, v in raw.items() if k not in ("loop", "loop_agents")}), "loop_problem": str(e)}
+
     def project_facts(project_id: str) -> dict:
         """Everything the app knows about a project, computed from the record (never stored). `_answers`: the text of each answer that exists now."""
         p = project_or_404(project_id)
@@ -806,7 +828,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         answers = [a for a in answers if a["text"].strip()]
         consistency = {**creport, "stale": consistency_mod.is_stale(creport["inputs"], consistency_mod.inputs_of(answers))} if creport else None
         pipeline = {**plrun, "active": project_id in pipelines} if plrun else None
-        return {"project": p, "deliverables": ds, "resources": rs, "runs": runs, "settings": office.clean_settings(p["settings"]), "readiness": ready,
+        return {"project": p, "deliverables": ds, "resources": rs, "runs": runs, "settings": settings_for_view(office, p["settings"]), "readiness": ready,
                 "matching": matching, "research": research, "company": company, "brief": brief, "qplan": qplan, "cost_usd": round(cost, 6), "consistency": consistency, "pipeline": pipeline, "custom_pending": custom_pending, "_answers": answers}
 
     def project_view(project_id: str) -> dict:
@@ -1059,6 +1081,25 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         projects.clear_final(deliverable_id)
         return project_view(d["project_id"])
 
+    def with_global_loop_agents(overrides: dict, st: dict) -> dict:
+        """A loop may name an agent added globally (`agent:<id>`): it is copied into the run's config now, with the tools the project lets it use, so the
+        run keeps the agent as it was when it started (a later change to the agent does not reach a run already going)."""
+        have = {a["id"] for a in overrides.get("loop_agents") or []}
+        extra = []
+        for token in overrides.get("loop") or []:
+            cid = token[6:] if token.startswith("agent:") else ""
+            if cid and cid not in have:
+                a = agents_reg.loop_agent(cid, tool_ok=lambda tool, cid=cid: tool_ok(st, cid, tool))
+                if a is None:
+                    raise HTTPException(400, f"루프가 없는 에이전트를 가리킵니다: {token}")
+                extra.append(a)
+        if not extra:
+            return overrides
+        out = {**overrides, "loop_agents": [*(overrides.get("loop_agents") or []), *extra]}
+        if st["mode"] == "hchat":
+            out["llm"] = {**out["llm"], "models": {**out["llm"].get("models", {}), **{f"loop:{a['id']}": a["model"] for a in extra}}}
+        return out
+
     def create_draft(project_id: str, deliverable_id: str, confirm_real: bool, prompt_refs: dict | None = None) -> tuple[str, dict]:
         """Validate and record the run of one deliverable (not started): -> (run_id, settings). Used by the endpoint and by the pipeline.
         Nothing starts if the office says the project is not ready; a run on the real gateway must be confirmed (`confirm_real`)."""
@@ -1079,7 +1120,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         card = (project_facts(project_id)["qplan"].get("cards") or {}).get(deliverable_id)
         if card and card["title"] == d["title"]:  # a plan made for another wording of the question is not this question's plan
             inp["plan"] = card
-        overrides = office.overrides_for(settings)
+        overrides = with_global_loop_agents(office.overrides_for(settings), settings)
         refs = {role: settings[f"prompt_{role}"] for role in ("writer", "reviewer") if settings.get(f"prompt_{role}")}
         refs.update(prompt_refs or {})  # for this one run: try these prompts next to the project's
         try:
@@ -1107,7 +1148,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         if not subject.get("company"):
             raise HTTPException(400, "조사할 회사가 비어 있습니다")
         st = clean(office.clean_settings, p["settings"])
-        if not tools_mod.allowed(st, "researcher", "web_search"):
+        if not tool_ok(st, "researcher", "web_search"):
             raise HTTPException(400, tools_mod.denial("researcher", "web_search"))
         if st["mode"] == "hchat" and not req.confirm_real:
             raise HTTPException(400, f"실제 웹 검색은 비용이 듭니다 (검색 {st['research_searches']}회까지, 최대 약 ${estimate_research_usd(st['model_researcher'], st['research_searches'], eng.prices)}). confirm_real=true 로 확인해 주세요")
@@ -1138,7 +1179,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         name = (office.research_subject(p).get("company") or "").strip()
         if not name and not req.corp_code:
             raise HTTPException(400, "회사 이름이 비어 있습니다")
-        if not tools_mod.allowed(clean(office.clean_settings, p["settings"]), "company", "dart"):
+        if not tool_ok(clean(office.clean_settings, p["settings"]), "company", "dart"):
             raise HTTPException(400, tools_mod.denial("company", "dart"))
         try:
             out = dart_mod.analyze(name, dart=make_dart(), cache_path=Path(data_dir) / "dart_corp_codes.json", today=date.today(), corp_code=req.corp_code.strip())
@@ -1187,7 +1228,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         if st["mode"] == "hchat" and not req.confirm_real:
             raise HTTPException(400, f"실제 호출은 비용이 듭니다 (웹 검색 {st['research_searches']}회 + 고르기 1회, 최대 약 ${brief_estimate(st, facts, business, role, jd, company)}). confirm_real=true 로 확인해 주세요")
         link = {"project_id": project_id}
-        if tools_mod.allowed(st, "briefer", "web_search"):
+        if tool_ok(st, "briefer", "web_search"):
             web = brief_mod.gather_web(store=store, llm_factory=eng.llm_factory, prices=eng.prices, company=company, role=role, model=st["model_researcher"], mode=st["mode"],
                                        max_searches=st["research_searches"], budget_usd=st["research_budget_usd"], link=link)
         else:  # the brief goes on with what else there is (the DART facts), and says why there is no web
@@ -1208,6 +1249,10 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         """The project's current brief with each pick's quotation, source and the model's reasons (for a person to read), or {"state": "none"}. Asks nobody."""
         project_or_404(project_id)
         return project_facts(project_id)["brief"]
+
+    def tool_ok(st: dict, consumer: str, tool: str) -> bool:
+        """May this agent or step use this tool in a project with these settings? (the project's exception, then the registry, then the code's default)"""
+        return tools_mod.allowed(st, consumer, tool, base=agents_reg.access())
 
     def plan_estimate(st: dict, args: tuple) -> float:
         company, role, jd, qs, ev, items = args
@@ -1271,16 +1316,79 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         return posting_view(project_id)
 
     @app.get("/api/tools")
-    def tools_registry():
+    def tools_registry():  # (the registry's choice applies)
         """Every tool: what it is, whether its key is set (never the key), who may use it by default, and its use so far."""
-        return tools_mod.view({}, store, projects)
+        return tools_mod.view({}, store, projects, agents_reg.access())
+
+    def agent_rows() -> list[dict]:
+        office = office_or_400("career")
+        acc, custom = agents_reg.access(), agents_reg.custom()
+        used = {cid: [] for cid in custom}
+        for pr in projects.list_projects():
+            loop = (projects.get_project(pr["id"])["settings"].get("loop") or [])
+            for cid in used:
+                if f"agent:{cid}" in loop:
+                    used[cid].append(pr["title"])
+        models = {a["key"] for a in office.agents}
+        rows = [{"key": a["key"], "label": a["label"], "kind": "builtin", "stage": a["stage"], "tools": acc.get(a["key"], []), "can_use": tools_mod.can_use(a["key"])} for a in office.agents]
+        rows += [{"key": k, "label": label, "kind": "step", "stage": "", "tools": acc.get(k, []), "can_use": tools_mod.can_use(k)} for k, label in tools_mod.CONSUMERS.items() if k not in models]
+        rows += [{"key": cid, "label": a["label"], "kind": "custom", "stage": "loop", "guidance": a["guidance"], "model": a["model"], "budget_usd": a["budget_usd"], "tools": acc.get(cid, []),
+                  "can_use": tools_mod.can_use("", custom=True), "used_by": used[cid]} for cid, a in custom.items()]
+        return rows
+
+    @app.get("/api/agent-registry")
+    def agent_registry():
+        """Every agent in one list: the built-in model agents, the steps that run tools, and the agents a person added — each with the tools it may
+        use now and the tools it could be given."""
+        return {"agents": agent_rows(), "tools": [{"key": t.key, "label": t.label, "configurable": t.configurable, "for_custom": t.for_custom} for t in tools_mod.TOOLS]}
+
+    @app.put("/api/agent-registry/{key}/tools")
+    def agent_tools_set(key: str, req: AgentToolsReq):
+        """Which tools an agent may use (the global choice; a project may still make an exception for itself)."""
+        try:
+            if key in agents_reg.custom():
+                agents_reg.update_custom(key, tools=req.tools)
+            else:
+                agents_reg.set_tools(key, req.tools)
+        except agents_mod.AgentError as e:
+            raise HTTPException(400, str(e))
+        return next(r for r in agent_rows() if r["key"] == key)
+
+    @app.post("/api/agent-registry/custom")
+    def agent_custom_add(req: CustomAgentReq):
+        try:
+            a = agents_reg.add_custom(req.label or "", req.guidance or "", req.model or "", req.tools or [], req.budget_usd if req.budget_usd is not None else 0.05)
+        except agents_mod.AgentError as e:
+            raise HTTPException(400, str(e))
+        return next(r for r in agent_rows() if r["key"] == a["id"])
+
+    @app.put("/api/agent-registry/custom/{cid}")
+    def agent_custom_update(cid: str, req: CustomAgentReq):
+        try:
+            agents_reg.update_custom(cid, label=req.label, guidance=req.guidance, model=req.model, tools=req.tools, budget_usd=req.budget_usd)
+        except KeyError:
+            raise HTTPException(404, f"agent not found: {cid}")
+        except agents_mod.AgentError as e:
+            raise HTTPException(400, str(e))
+        return next(r for r in agent_rows() if r["key"] == cid)
+
+    @app.delete("/api/agent-registry/custom/{cid}")
+    def agent_custom_delete(cid: str):
+        row = next((r for r in agent_rows() if r["key"] == cid and r["kind"] == "custom"), None)
+        if row is None:
+            raise HTTPException(404, f"agent not found: {cid}")
+        try:
+            agents_reg.delete_custom(cid, used_by=row["used_by"])
+        except agents_mod.AgentError as e:
+            raise HTTPException(409, str(e))
+        return {"deleted": cid}
 
     @app.get("/api/projects/{project_id}/tools")
     def project_tools(project_id: str):
         """The same registry as this project's settings make it: which consumers may use each tool here."""
         p = project_or_404(project_id)
         st = clean(office_or_400(p["office"]).clean_settings, p["settings"])
-        return {**tools_mod.view(st, store, projects), "access": tools_mod.access_of(st)}
+        return {**tools_mod.view(st, store, projects, agents_reg.access()), "access": tools_mod.access_of(st, agents_reg.access()), "overrides": st.get("tool_access") or {}}
 
     @app.get("/tools", response_class=HTMLResponse)
     def tools_page():
@@ -1288,8 +1396,8 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         rows = []
         for p in projects.list_projects():
             full = project_or_404(p["id"])
-            rows.append({"id": p["id"], "title": p["title"], "access": tools_mod.access_of(clean(office_or_400(full["office"]).clean_settings, full["settings"]))})
-        return HTMLResponse(tools_page_mod.render(tools_mod.view({}, store, projects), rows), headers={"Cache-Control": "no-store"})
+            rows.append({"id": p["id"], "title": p["title"], "access": tools_mod.access_of(clean(office_or_400(full["office"]).clean_settings, full["settings"]), agents_reg.access())})
+        return HTMLResponse(tools_page_mod.render(tools_mod.view({}, store, projects, agents_reg.access()), rows), headers={"Cache-Control": "no-store"})
 
     @app.get("/api/projects/{project_id}/report.html", response_class=HTMLResponse)
     def project_report(project_id: str):
@@ -1451,7 +1559,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 return {"will": "skip", "reason": "공시 정보가 이미 있음", "est_usd": 0.0}
             if not (office.research_subject(p).get("company") or "").strip():
                 return {"will": "skip", "reason": "회사 이름이 비어 있음", "est_usd": 0.0}
-            if not tools_mod.allowed(st, "company", "dart"):
+            if not tool_ok(st, "company", "dart"):
                 return {"will": "skip", "reason": tools_mod.denial("company", "dart"), "est_usd": 0.0}
             if not dart_ready():
                 return {"will": "skip", "reason": "DART 인증키가 없음 (backend/.env 의 DART_API_KEY)", "est_usd": 0.0}
@@ -1516,7 +1624,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             return {"outcome": "done", "note": f"문항 {out['cards']}개 분석 (인용 확인됨)"}
 
         def research_plan():
-            if not tools_mod.allowed(st, "researcher", "web_search"):
+            if not tool_ok(st, "researcher", "web_search"):
                 return {"will": "skip", "reason": tools_mod.denial("researcher", "web_search"), "est_usd": 0.0}
             if project_facts(pid)["research"] != "none":
                 return {"will": "skip", "reason": "조사 글이 이미 있음", "est_usd": 0.0}
@@ -1664,6 +1772,34 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             raise HTTPException(409, "실행 중인 파이프라인이 없습니다")
         cur["stop"].set()
         return {"stopping": True}
+
+    @app.post("/api/runs/{run_id}/stop")
+    def run_stop(run_id: str):
+        """Stop a running loop: no new call is sent, the call in progress finishes, and the run keeps its newest draft and waits for a person's
+        decision (approve, revise or reject) like any run whose loop ended. Stopping is not deciding."""
+        events_or_404(run_id)
+        try:
+            eng.stop(run_id)
+        except GateError as e:
+            raise HTTPException(409, str(e))
+        return {"stopping": True}
+
+    @app.post("/api/projects/{project_id}/stop")
+    def project_stop(project_id: str):
+        """Stop everything a project is doing: its pipeline (after the pass in progress) and every answer being written (after the call in progress)."""
+        project_or_404(project_id)
+        with pipelines_lock:
+            cur = pipelines.get(project_id)
+        if cur:
+            cur["stop"].set()
+        stopped = 0
+        for rid in store.runs_with("project_id", project_id):
+            if eng.is_active(rid):
+                eng.stop(rid)
+                stopped += 1
+        if not cur and not stopped:
+            raise HTTPException(409, "멈출 것이 없습니다 (실행 중인 전체 시작도, 쓰는 중인 글도 없습니다)")
+        return {"pipeline": bool(cur), "runs": stopped}
 
     @app.get("/api/projects/{project_id}/report")
     def project_report(project_id: str):

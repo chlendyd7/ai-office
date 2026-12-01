@@ -39,6 +39,9 @@ class FakeLLM:
             return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text))
         if purpose == "critic":  # a short, plainly fake note that says which agent wrote it and in which round
             text = f"(가짜 점검 '{meta.get('label', '')}' · R{meta.get('round', '?')}) 첫 문장을 더 구체적으로 고칠 것"
+            if tools:  # it was given the search tool: say it searched once (so a free run exercises the tool path and the usage count)
+                return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text), searches=1, queries=["가짜 검색어"],
+                                 sources=[{"url": "https://example.com/fake-critic-source", "title": "가짜 출처", "page_age": ""}])
             return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text))
         if purpose == "qplan":  # one card per question built from words really in the question, the first material and the first brief item (so a free run exercises the whole path)
             first_e = " ".join(next(iter(meta.get("evidence") or [{"text": ""}]))["text"].split())[:30]

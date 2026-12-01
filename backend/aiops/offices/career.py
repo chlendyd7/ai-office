@@ -96,6 +96,7 @@ MAX_LOOP_AGENTS = 4
 
 def check_loop_settings(st: dict) -> dict:
     """`loop` (what one round does, in order) and `loop_agents` (the agents that may sit in it). A bad entry is refused with the reason."""
+    from ..core.agents import custom_ids
     from ..core.config import DEFAULT_LOOP, LoopAgent, validate_loop
     import uuid
 
@@ -111,13 +112,14 @@ def check_loop_settings(st: dict) -> dict:
             raise ValueError(f"loop agent {n}: must be an object")
         try:
             out.append(LoopAgent(id=str(a.get("id") or uuid.uuid4().hex[:6]), label=str(a.get("label", "")).strip(), guidance=str(a.get("guidance", "")).strip(),
-                                 model=str(a.get("model") or "claude-haiku-4-5").strip()).model_dump())
+                                 model=str(a.get("model") or "claude-haiku-4-5").strip(), tools=a.get("tools") or []).model_dump())
         except ValueError as e:
-            raise ValueError(f"loop agent {n}: 이름 1~30자, 지침 1~4000자, id 영문·숫자 12자 이하여야 합니다 ({e.errors()[0]['loc'][0] if hasattr(e, 'errors') else e})")
+            detail = e.errors()[0]["msg"] if hasattr(e, "errors") else str(e)
+            raise ValueError(f"loop agent {n}: {detail} (이름 1~30자, 지침 1~4000자, id 영문·숫자 12자 이하)")
     loop = list(DEFAULT_LOOP) if loop is None else loop
     if not isinstance(loop, list) or not all(isinstance(t, str) for t in loop):
         raise ValueError("loop must be a list of step names")
-    validate_loop(loop, [a["id"] for a in out])
+    validate_loop(loop, [a["id"] for a in out] + sorted(custom_ids() - {a["id"] for a in out}))  # an agent added globally may be named too
     return {**st, "loop": loop, "loop_agents": out}
 
 
@@ -131,8 +133,9 @@ def check_settings(st: dict) -> dict:
         if not isinstance(on, dict) or any(k not in BUILTIN_STEPS or not isinstance(v, bool) for k, v in on.items()):
             raise ValueError(f"pipeline_enabled must map step names ({', '.join(BUILTIN_STEPS)}) to true/false")
     if st.get("tool_access") is not None:
+        from ..core.agents import custom_ids
         from ..core.tools import check_access
-        st = {**st, "tool_access": check_access(st["tool_access"])}
+        st = {**st, "tool_access": check_access(st["tool_access"], custom_ids())}
     st = check_loop_settings(st)
     ca = st.get("custom_agents")
     if ca is None:

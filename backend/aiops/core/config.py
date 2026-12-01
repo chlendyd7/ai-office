@@ -33,6 +33,16 @@ class LoopAgent(BaseModel):
     label: str = Field(min_length=1, max_length=30)
     guidance: str = Field(min_length=1, max_length=4000)
     model: str = "claude-haiku-4-5"
+    tools: list[str] = Field(default_factory=list)  # the tools it may call itself (web search); empty: it only reads the draft
+
+    @field_validator("tools")
+    @classmethod
+    def _tools_a_model_may_call(cls, v: list[str]) -> list[str]:
+        from .tools import can_use
+        bad = [t for t in v if t not in can_use("", custom=True)]
+        if bad:
+            raise ValueError(f"a loop agent cannot use {', '.join(bad)} (only tools a model may call itself)")
+        return list(dict.fromkeys(v))
 
 
 DEFAULT_LOOP = ["write", "review"]

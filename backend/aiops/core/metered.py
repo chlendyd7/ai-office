@@ -15,9 +15,15 @@ class BudgetExceeded(Exception):
     """A call was refused because it could push the run past its budget (nothing was sent)."""
 
 
+class RunStopped(BudgetExceeded):
+    """A call was refused because a person stopped the run (nothing was sent). It IS a refusal like the budget's, so every place that already
+    ends a loop on a refused call ends it here too."""
+
+
 class MeteredLLM:
-    def __init__(self, inner: LLMClient, store: RunStore, run_id: str, cfg: RunConfig, spent_usd: float = 0.0):
+    def __init__(self, inner: LLMClient, store: RunStore, run_id: str, cfg: RunConfig, spent_usd: float = 0.0, stop=None):
         self._inner = inner
+        self._stop = stop  # a threading.Event a person sets to stop the run; checked before every call
         self._store = store
         self._run_id = run_id
         self._cfg = cfg
@@ -27,6 +33,9 @@ class MeteredLLM:
 
     def over_budget(self) -> bool:
         return self.spent_usd >= self._cfg.budget_usd
+
+    def stopped(self) -> bool:
+        return bool(self._stop and self._stop.is_set())
 
     def _guard(self, prompt: str, extra_in_tokens: int = 0) -> None:
         """Refuse a call whose worst case (estimated input + max_tokens output) would exceed the budget.
@@ -43,6 +52,8 @@ class MeteredLLM:
         """`attachments`: [{"kind", "media_type", "data" (base64), "est_tokens", ...}]. The record keeps only their sizes
         and estimates, never the file content. `tools`: e.g. web search with `max_uses`: the tokens a search adds to the input
         are invisible in the prompt, so the worst case counts SEARCH_TOKENS_WORST for every search the call may run."""
+        if self.stopped():
+            raise RunStopped("the run was stopped by a person")
         searching = sum(t.get("max_uses", 1) for t in tools or [] if "search" in t.get("type", ""))
         self._guard(prompt, sum(a.get("est_tokens", 0) for a in attachments or []) + searching * SEARCH_TOKENS_WORST)
         attached = {"attachments": [{k: v for k, v in a.items() if k != "data"} | {"bytes": len(a["data"]) * 3 // 4} for a in attachments]} if attachments else {}

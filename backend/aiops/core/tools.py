@@ -30,6 +30,7 @@ class Tool:
     cost: str
     consumers: tuple[str, ...]  # who can use it at all
     configurable: bool = True  # False: always on (the system could not do its work without it)
+    for_custom: bool = False  # an agent a person adds (a loop agent) may be given this tool: the model itself calls it (a server-side tool of the gateway)
 
 
 CONSUMERS = {"researcher": "회사 조사", "briefer": "기업 분석 브리프", "company": "기업 분석(공시)", "intake": "읽기(공고·문항)", "converter": "자료 변환(PDF·이미지)",
@@ -37,7 +38,7 @@ CONSUMERS = {"researcher": "회사 조사", "briefer": "기업 분석 브리프"
 
 TOOLS: tuple[Tool, ...] = (
     Tool("web_search", "웹 검색", "builtin", "게이트웨이의 web_search 서버 도구. 모델이 검색어를 정해 검색하고, 돌아온 페이지와 인용문만 출처로 인정한다.",
-         True, ("사내 게이트웨이 (웹 검색 서버 도구)",), "H_CHAT_API_KEY", "검색 1회 ≈ 입력 약 1.9만 토큰", ("researcher", "briefer")),
+         True, ("사내 게이트웨이 (웹 검색 서버 도구)",), "H_CHAT_API_KEY", "검색 1회 ≈ 입력 약 1.9만 토큰", ("researcher", "briefer"), for_custom=True),
     Tool("dart", "OpenDART 공시", "builtin", "금융감독원 공시 API. 회사 정보·공시 목록·직원 수·재무·사업 내용을 코드가 가져와 적는다(모델 없음).",
          True, ("opendart.fss.or.kr",), "DART_API_KEY", "무료 (하루 2만 건)", ("company",)),
     Tool("vision", "이미지·PDF 읽기", "builtin", "게이트웨이의 이미지 입력. 글자 층이 없거나 깨진 쪽, 공고 이미지를 글로 옮긴다.",
@@ -60,15 +61,22 @@ def default_access() -> dict[str, list[str]]:
     return {c: [t.key for t in TOOLS if c in t.consumers] for c in CONSUMERS}
 
 
-def check_access(raw: object) -> dict[str, list[str]]:
-    """A project's `tool_access` ({consumer: [tool, ...]}) -> the same, cleaned. Raises ValueError with the reason (a bad entry is refused, never dropped)."""
+def can_use(agent: str, custom: bool = False) -> list[str]:
+    """The tools an agent could be given at all: a built-in one, those that name it; an agent a person added, those a model may call itself."""
+    return [t.key for t in TOOLS if (t.for_custom if custom else agent in t.consumers)]
+
+
+def check_access(raw: object, custom_ids: tuple[str, ...] | set[str] = ()) -> dict[str, list[str]]:
+    """`tool_access` ({agent: [tool, ...]}) -> the same, cleaned. `custom_ids`: the agents a person added (they may be named too).
+    Raises ValueError with the reason (a bad entry is refused, never dropped)."""
     if raw is None:
         return {}
     if not isinstance(raw, dict):
         raise ValueError("tool_access must map a consumer to a list of tools")
     out = {}
     for consumer, tools in raw.items():
-        if consumer not in CONSUMERS:
+        custom = consumer in custom_ids
+        if consumer not in CONSUMERS and not custom:
             raise ValueError(f"unknown consumer {consumer!r} (one of {', '.join(CONSUMERS)})")
         if not isinstance(tools, list) or any(not isinstance(t, str) for t in tools):
             raise ValueError(f"tool_access[{consumer}] must be a list of tool names")
@@ -76,15 +84,18 @@ def check_access(raw: object) -> dict[str, list[str]]:
             tool = BY_KEY.get(t)
             if tool is None:
                 raise ValueError(f"unknown tool {t!r} (one of {', '.join(BY_KEY)})")
-            if consumer not in tool.consumers:
-                raise ValueError(f"{CONSUMERS[consumer]}은(는) {tool.label}을(를) 쓸 수 없습니다 (쓸 수 있는 쪽: {', '.join(CONSUMERS[c] for c in tool.consumers)})")
+            if t not in can_use(consumer, custom):
+                who = "직접 추가한 에이전트" if custom else CONSUMERS[consumer]
+                raise ValueError(f"{who}은(는) {tool.label}을(를) 쓸 수 없습니다 (쓸 수 있는 쪽: {', '.join(CONSUMERS[c] for c in tool.consumers)}{', 직접 추가한 에이전트' if tool.for_custom else ''})")
         out[consumer] = list(dict.fromkeys(tools))
     return out
 
 
-def access_of(settings: dict) -> dict[str, list[str]]:
-    """The effective access of a project: the default, changed by what the project says. A tool that cannot be switched off stays on."""
+def access_of(settings: dict, base: dict[str, list[str]] | None = None) -> dict[str, list[str]]:
+    """The effective access: the code's default, changed by the GLOBAL choice per agent (`base`, the agent registry), changed by what the project says
+    (an exception for one project). A tool that cannot be switched off stays on."""
     eff = default_access()
+    eff.update({c: list(ts) for c, ts in (base or {}).items()})
     eff.update({c: list(ts) for c, ts in (settings.get("tool_access") or {}).items()})
     for t in TOOLS:
         if not t.configurable:
@@ -94,8 +105,8 @@ def access_of(settings: dict) -> dict[str, list[str]]:
     return eff
 
 
-def allowed(settings: dict, consumer: str, tool: str) -> bool:
-    return tool in access_of(settings).get(consumer, [])
+def allowed(settings: dict, consumer: str, tool: str, base: dict[str, list[str]] | None = None) -> bool:
+    return tool in access_of(settings, base).get(consumer, [])
 
 
 def denial(consumer: str, tool: str) -> str:
@@ -133,9 +144,9 @@ def usage_of(store, projects) -> dict[str, dict]:
     return {"web_search": web, "dart": dart, "vision": vis, "link_read": link}
 
 
-def view(settings: dict, store, projects) -> dict:
+def view(settings: dict, store, projects, base: dict[str, list[str]] | None = None) -> dict:
     """The registry as the API shows it: each tool with its state, its consumers and whether they may use it in these settings, and its usage."""
-    acc, use = access_of(settings), usage_of(store, projects)
+    acc, use = access_of(settings, base), usage_of(store, projects)
     return {"tools": [{"key": t.key, "label": t.label, "kind": t.kind, "summary": t.summary, "read_only": t.read_only, "hosts": list(t.hosts), "key_env": t.key_env,
                        "key_set": key_is_set(t), "cost": t.cost, "configurable": t.configurable, "usage": use[t.key],
                        "consumers": [{"key": c, "label": CONSUMERS[c], "allowed": t.key in acc[c]} for c in t.consumers]} for t in TOOLS],

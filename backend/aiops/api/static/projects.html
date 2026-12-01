@@ -351,7 +351,7 @@ function renderDeliverable(d, i, o) {
     <div class="runs" data-did="${esc(d.id)}">${runsHtml(d)}</div></div>`;
 }
 const RUN_STATUS = {running: '작성 중', awaiting_approval: '승인 대기', approved: '승인됨', rejected: '반려됨', failed: '실패'};
-const STOP = {passed: '기준 통과', max_rounds: '라운드 상한', budget_exceeded: '예산 도달', step: '라운드 완료'};
+const STOP = {passed: '기준 통과', max_rounds: '라운드 상한', stopped:'사람이 멈춤',budget_exceeded: '예산 도달', step: '라운드 완료'};
 const BLOCK = {facts: '근거에 없는 수치·용어', length: '글자 수 초과'};
 function runsHtml(d) {  // the approved final, then the runs (newest first): what happened and why a high score did not pass
   const rs = (view.runs && view.runs[d.id]) || [], m = d.final_meta || {};
