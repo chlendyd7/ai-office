@@ -20,6 +20,7 @@ header a{color:var(--muted);text-decoration:none;font-size:14px}header a:hover{c
 header select{width:auto;padding:4px 8px;font-size:13px}
 main{max-width:720px;margin:0 auto;padding:32px 20px 80px}
 h1{font-size:22px;margin:0 0 4px}.lead{color:var(--muted);margin:0 0 20px}
+.linkrow{display:flex;gap:8px;margin-bottom:6px}.linkrow input{flex:1;min-width:0}.linkrow .go{white-space:nowrap}
 .drop{border:2px dashed var(--line);border-radius:14px;padding:44px 20px;text-align:center;color:var(--muted);cursor:pointer;background:var(--panel);transition:border-color .12s,background .12s}
 .drop:hover,.drop:focus-visible,.drop.over{border-color:var(--accent);outline:0;color:var(--text)}
 .drop strong{display:block;font-size:17px;color:var(--text);margin-bottom:4px}
@@ -72,6 +73,8 @@ label{display:block;font-size:12px;color:var(--muted);margin:12px 0 4px}
   <section id="s-in">
     <h1>새 지원</h1>
     <p class="lead">회사·직무, 공고 내용, 문항(글자 수 포함)을 적어 주세요. 나머지는 알아서 합니다.</p>
+    <div class="linkrow"><input id="url" type="url" inputmode="url" placeholder="공고 링크로 넣기 — https://…" aria-label="공고 링크"><button class="go" id="readurl" type="button" disabled>링크 읽기</button></div>
+    <div class="hint small muted" style="margin:4px 0 12px">링크의 글을 읽고, 공고가 이미지면 이미지를 받아 읽습니다. 공개된 사이트만 읽고, 로그인이 필요한 페이지는 못 읽습니다.</div>
     <textarea id="txt" rows="13" aria-label="공고와 자기소개서 문항" placeholder="회사: LS ITC
 직무: 데이터 엔지니어
 
@@ -161,7 +164,7 @@ async function refreshState() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshState(); });
 
 /* ---------- putting a posting in ---------- */
-function syncRead() { $('#read').disabled = busy || !(files.length || $('#txt').value.trim()); }
+function syncRead() { syncUrl(); $('#read').disabled = busy || !(files.length || $('#txt').value.trim()); }
 function drawTray() {
   $('#tray').innerHTML = files.map((f, i) => `<span class="chip">${esc(f.name)}<button data-i="${i}" aria-label="빼기">×</button></span>`).join('');
   syncRead();
@@ -193,6 +196,17 @@ document.addEventListener('paste', e => {  // a picture anywhere on the page; te
   if (t && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && !$('#s-in').hidden) { $('#txt').value = t; syncRead(); }
 });
 $('#txt').oninput = syncRead;
+function syncUrl() { $('#readurl').disabled = busy || !$('#url').value.trim(); }
+$('#url').oninput = syncUrl;
+$('#url').onkeydown = e => { if (e.key === 'Enter' && !$('#readurl').disabled) $('#readurl').click(); };
+$('#readurl').onclick = async () => {
+  busy = true; syncRead(); syncUrl(); $('#rmsg').className = 'muted small'; $('#rmsg').textContent = '링크를 읽는 중입니다…';
+  try {
+    proposal = await call('POST', '/api/outbox/read-url', {url: $('#url').value.trim(), mode: mode(), confirm_real: mode() === 'hchat'});
+    drawConfirm();
+  } catch (e) { $('#rmsg').className = 'err small'; $('#rmsg').textContent = '링크를 읽지 못했습니다: ' + e.message; }
+  finally { busy = false; syncRead(); syncUrl(); syncSend(); }
+};
 const b64 = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => no(r.error); r.readAsDataURL(f); });
 
 $('#read').onclick = async () => {
@@ -248,7 +262,7 @@ $('#again').onclick = () => { proposal = null; $('#s-confirm').hidden = true; $(
 $('#send').onclick = async () => {
   busy = true; syncSend(); $('#smsg').textContent = '';
   try {
-    const out = await call('POST', '/api/outbox/send', {brief: {company: $('#company').value.trim(), role: $('#role').value.trim()}, jd_text: $('#jd').value,
+    const out = await call('POST', '/api/outbox/send', {brief: {company: $('#company').value.trim(), role: $('#role').value.trim(), source_url: ((proposal.source || {}).url || '')}, jd_text: $('#jd').value,
       items: items(), intake_run_id: proposal.run_id || '', mode: mode(), confirm_real: mode() === 'hchat'});
     $('#s-confirm').hidden = true; $('#s-done').hidden = false;
     $('#dtitle').textContent = '보냈습니다';

@@ -31,10 +31,10 @@ def usage(c, key):
 
 # ---- the registry ----
 def test_every_tool_is_declared_with_what_it_needs_and_who_can_use_it():
-    assert [t.key for t in tl.TOOLS] == ["web_search", "dart", "vision"]
+    assert [t.key for t in tl.TOOLS] == ["web_search", "dart", "vision", "link_read"]
     for t in tl.TOOLS:
         assert t.kind in ("builtin", "mcp") and t.summary and t.hosts and t.cost and t.consumers and set(t.consumers) <= set(tl.CONSUMERS)
-    assert tl.default_access() == {"researcher": ["web_search"], "briefer": ["web_search"], "company": ["dart"], "intake": ["vision"], "converter": ["vision"]}
+    assert tl.default_access() == {"researcher": ["web_search"], "briefer": ["web_search"], "company": ["dart"], "intake": ["vision"], "converter": ["vision"], "linkreader": ["link_read"]}
 
 
 def test_a_key_is_reported_as_set_or_not_and_never_shown(client, monkeypatch):

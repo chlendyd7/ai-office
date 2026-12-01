@@ -15,7 +15,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from ..core.config import LLMConfig, deep_merge
+from ..core.config import Criterion, LLMConfig, RunConfig, deep_merge
 from ..core.engine import Engine, GateError
 from ..core.env import load_env_file
 from ..core.convert import DEFAULT_MAX_COST_USD, DEFAULT_MODEL, convert, estimate_max_usd
@@ -27,7 +27,7 @@ from ..core.pricing import load_prices, read_pricing_file
 from ..core.projects import Projects
 from ..core.research import estimate_max_usd as estimate_research_usd, research
 from ..core.store import RunStore
-from ..core import report as report_mod, tools as tools_mod, tools_page as tools_page_mod
+from ..core import linkread as linkread_mod, report as report_mod, tools as tools_mod, tools_page as tools_page_mod
 from ..core.rounds import history as round_history
 from ..core.summary import derive_status, summarize
 from ..llm.hchat import HChatClient
@@ -38,7 +38,7 @@ from ..workflows import REGISTRY
 BACKEND = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).parent / "static"
 PRICING_FILE = BACKEND / "pricing.json"
-INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline", "promptmaker", "custom", "brief", "analyze"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
+INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline", "promptmaker", "custom", "brief", "analyze", "linkread"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
 
 
 class StartReq(BaseModel):
@@ -146,6 +146,12 @@ class FromIntakeReq(BaseModel):
     items: list[IntakeItem] = []
     attach_library: bool = False  # connect all my verified library resources (their default role)
     intake_run_id: str = ""
+
+
+class OutboxUrlReq(BaseModel):
+    url: str
+    mode: str = "fake"
+    confirm_real: bool = False
 
 
 class OutboxReadReq(BaseModel):
@@ -265,10 +271,11 @@ class ControlReq(BaseModel):
 
 
 def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = None,
-               start_worker: bool = False, worker_interval: float = 0.5, dart_factory=None) -> FastAPI:
+               start_worker: bool = False, worker_interval: float = 0.5, dart_factory=None, link_fetch=None) -> FastAPI:
     """`dart_factory`: () -> dart.Dart. The default reads DART_API_KEY from the environment when asked (tests and browser checks pass a fake one)."""
     eng = engine or Engine(RunStore(data_dir), REGISTRY, prices=load_prices(PRICING_FILE))
     make_dart = dart_factory or (lambda: dart_mod.Dart(os.environ.get("DART_API_KEY", "")))
+    fetch_link = link_fetch or linkread_mod.read  # (url) -> what the link holds; tests and browser checks pass a fake one: no network
     store = eng.store
     eng.recover_interrupted()  # runs left "running" by a previous process would block the Office and the queue forever
     queue = JobQueue(store.db)  # run record and queue share one database file
@@ -946,6 +953,29 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         else:
             proposal = projects_intake(IntakeReq(office=OUTBOX_OFFICE, images=req.images, mode=req.mode, confirm_real=req.confirm_real))
         return {**proposal, "est_usd": outbox_estimate(len(proposal["items"]), req.mode)}
+
+    @app.post("/api/outbox/read-url")
+    def outbox_read_url(req: OutboxUrlReq):
+        """A link to a posting -> the same PROPOSAL as pasting it or giving its pictures: the page's text, or — when the posting is a picture — the
+        pictures, read by the readers that check what the model says against what was read. Any public site; never an internal address (core/linkread.py).
+        Every try leaves a `linkread` record (its use shows in the tool list). Nothing is created."""
+        run_id = store.new_run_id()
+        store.append(run_id, "run_started", run_id=run_id, workflow="linkread", config=RunConfig(workflow="linkread", rubric=[Criterion(name="-")]).model_dump(), parent=None,
+                     input={"url": req.url[:500]})
+        try:
+            got = fetch_link(req.url)
+        except linkread_mod.LinkError as e:
+            store.append(run_id, "error", message=str(e))
+            store.append(run_id, "run_finished", status="failed", reason="error")
+            raise HTTPException(400, str(e))
+        store.append(run_id, "link_read", kind=got["kind"], title=got["title"], chars=len(got["text"]), images=len(got["images"]), frames=got["frames"], url=got["url"][:500])
+        store.append(run_id, "run_finished", status="read", reason="read")
+        if got["kind"] == "images":
+            body = OutboxReadReq(images=[IntakeImage(filename=i["filename"], data=base64.b64encode(i["data"]).decode()) for i in got["images"]], mode=req.mode, confirm_real=req.confirm_real)
+        else:
+            body = OutboxReadReq(text="\n".join(x for x in (got["title"], got["text"]) if x), mode=req.mode, confirm_real=req.confirm_real)
+        proposal = outbox_read(body)
+        return {**proposal, "source": {"url": got["url"], "kind": got["kind"], "title": got["title"], "images": len(got["images"])}}
 
     @app.post("/api/outbox/send")
     def outbox_send(req: OutboxSendReq):

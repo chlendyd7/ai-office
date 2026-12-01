@@ -32,7 +32,8 @@ class Tool:
     configurable: bool = True  # False: always on (the system could not do its work without it)
 
 
-CONSUMERS = {"researcher": "회사 조사", "briefer": "기업 분석 브리프", "company": "기업 분석(공시)", "intake": "읽기(공고·문항)", "converter": "자료 변환(PDF·이미지)"}
+CONSUMERS = {"researcher": "회사 조사", "briefer": "기업 분석 브리프", "company": "기업 분석(공시)", "intake": "읽기(공고·문항)", "converter": "자료 변환(PDF·이미지)",
+             "linkreader": "링크 읽기(발신함)"}
 
 TOOLS: tuple[Tool, ...] = (
     Tool("web_search", "웹 검색", "builtin", "게이트웨이의 web_search 서버 도구. 모델이 검색어를 정해 검색하고, 돌아온 페이지와 인용문만 출처로 인정한다.",
@@ -41,6 +42,8 @@ TOOLS: tuple[Tool, ...] = (
          True, ("opendart.fss.or.kr",), "DART_API_KEY", "무료 (하루 2만 건)", ("company",)),
     Tool("vision", "이미지·PDF 읽기", "builtin", "게이트웨이의 이미지 입력. 글자 층이 없거나 깨진 쪽, 공고 이미지를 글로 옮긴다.",
          True, ("사내 게이트웨이",), "H_CHAT_API_KEY", "이미지 한 장 ≈ 몇 센트", ("intake", "converter"), configurable=False),
+    Tool("link_read", "링크 읽기", "builtin", "사용자가 넣은 채용공고 링크의 글을 읽고, 공고가 이미지면 이미지를 받아 읽는다. 아무 사이트나 되지만 공개 인터넷 주소만 읽고(사내·내부 주소, 아이디가 든 링크, 80·443 밖의 포트는 막음) 시간·크기·개수에 상한이 있다.",
+         True, ("사용자가 넣은 주소 (공개 인터넷만)",), "", "글이면 무료, 이미지면 이미지 읽기 비용", ("linkreader",), configurable=False),
 )
 BY_KEY = {t.key: t for t in TOOLS}
 
@@ -115,13 +118,19 @@ def usage_of(store, projects) -> dict[str, dict]:
             vis["count"] += 1
             vis["cost_usd"] = round(vis["cost_usd"] + sum(e["cost_usd"] for e in ev if e["type"] == "llm_call"), 6)
             vis["last"] = max(vis["last"], ev[0]["ts"])
+    link = {"count": 0, "unit": "건 읽기", "cost_usd": 0.0, "last": ""}
+    for rid in store.list_runs():
+        ev = store.read(rid)
+        if ev[0].get("workflow") == "linkread" and any(e["type"] == "link_read" for e in ev):
+            link["count"] += 1
+            link["last"] = max(link["last"], ev[0]["ts"])
     dart = {"count": 0, "unit": "곳 조회", "cost_usd": 0.0, "last": ""}
     for p in projects.list_projects():
         for r in projects.library.list_resources(p["id"]):
             if r["source_type"] == "dart":
                 dart["count"] += 1
                 dart["last"] = max(dart["last"], r["updated_at"])
-    return {"web_search": web, "dart": dart, "vision": vis}
+    return {"web_search": web, "dart": dart, "vision": vis, "link_read": link}
 
 
 def view(settings: dict, store, projects) -> dict:
