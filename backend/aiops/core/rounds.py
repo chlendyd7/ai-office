@@ -47,6 +47,8 @@ def history(events: list[dict]) -> list[dict]:
             r = rounds.setdefault(e["round"], {"round": e["round"]})
             r["draft"] = e["response"]
             r["human"], comment = comment, ""
+        elif t == "loop_agent":
+            rounds.setdefault(e["round"], {"round": e["round"]}).setdefault("notes", []).append({"id": e["id"], "label": e["label"], "note": e["note"]})
         elif t == "score":
             r = rounds.setdefault(e["round"], {"round": e["round"]})
             r.update(score=e["total"], passed=e["passed"], blocked_by=e.get("blocked_by", []), criteria=e["criteria"], checks=e.get("checks"))
@@ -66,6 +68,7 @@ def history(events: list[dict]) -> list[dict]:
             "fixes": sorted((_fix(c) for c in prev["criteria"]), key=lambda c: c["score"]) if prev else [],
             "prev_blocked": [BLOCKS.get(k, k) for k in prev["blocked_by"]] if prev else [],
             "human": r.get("human", ""),
+            "notes": r.get("notes", []),
             "change": diff(prev["draft"], draft) if prev and prev["draft"] else None,
         })
         prev = {"criteria": r.get("criteria", []), "blocked_by": r.get("blocked_by", []), "draft": draft}

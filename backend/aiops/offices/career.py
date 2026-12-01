@@ -91,6 +91,36 @@ BUILTIN_STEPS = ("company", "brief", "analyze", "research", "matching", "draftin
 MAX_CUSTOM = 8
 
 
+MAX_LOOP_AGENTS = 4
+
+
+def check_loop_settings(st: dict) -> dict:
+    """`loop` (what one round does, in order) and `loop_agents` (the agents that may sit in it). A bad entry is refused with the reason."""
+    from ..core.config import DEFAULT_LOOP, LoopAgent, validate_loop
+    import uuid
+
+    agents, loop = st.get("loop_agents"), st.get("loop")
+    if agents is None and loop is None:
+        return st
+    agents = agents or []
+    if not isinstance(agents, list) or len(agents) > MAX_LOOP_AGENTS:
+        raise ValueError(f"loop_agents must be a list of at most {MAX_LOOP_AGENTS} agents")
+    out = []
+    for n, a in enumerate(agents, 1):
+        if not isinstance(a, dict):
+            raise ValueError(f"loop agent {n}: must be an object")
+        try:
+            out.append(LoopAgent(id=str(a.get("id") or uuid.uuid4().hex[:6]), label=str(a.get("label", "")).strip(), guidance=str(a.get("guidance", "")).strip(),
+                                 model=str(a.get("model") or "claude-haiku-4-5").strip()).model_dump())
+        except ValueError as e:
+            raise ValueError(f"loop agent {n}: 이름 1~30자, 지침 1~4000자, id 영문·숫자 12자 이하여야 합니다 ({e.errors()[0]['loc'][0] if hasattr(e, 'errors') else e})")
+    loop = list(DEFAULT_LOOP) if loop is None else loop
+    if not isinstance(loop, list) or not all(isinstance(t, str) for t in loop):
+        raise ValueError("loop must be a list of step names")
+    validate_loop(loop, [a["id"] for a in out])
+    return {**st, "loop": loop, "loop_agents": out}
+
+
 def check_settings(st: dict) -> dict:
     """Validates the structured settings: which built-in steps are on, and the agents a person added. A bad entry is refused with the reason
     (never silently dropped: a person who saved something expects it to be there)."""
@@ -100,6 +130,7 @@ def check_settings(st: dict) -> dict:
     if on is not None:
         if not isinstance(on, dict) or any(k not in BUILTIN_STEPS or not isinstance(v, bool) for k, v in on.items()):
             raise ValueError(f"pipeline_enabled must map step names ({', '.join(BUILTIN_STEPS)}) to true/false")
+    st = check_loop_settings(st)
     ca = st.get("custom_agents")
     if ca is None:
         return st
@@ -245,6 +276,8 @@ SETTINGS_FIELDS = [
     {"name": "guidance_checker", "label": "문항 간 점검 추가 지침 (비우면 없음)", "type": "textarea", "required": False},
     {"name": "pipeline_enabled", "label": "전체 시작의 단계 켜기/끄기", "type": "json", "required": False},
     {"name": "custom_agents", "label": "추가한 에이전트", "type": "json", "required": False},
+    {"name": "loop", "label": "루프 순서 (한 라운드가 하는 일: write, review, agent:<id>)", "type": "json", "required": False},
+    {"name": "loop_agents", "label": "루프 안에서 일하는 에이전트 (글을 읽고 고칠 점을 말함)", "type": "json", "required": False},
     {"name": "prompt_writer", "label": "작성자 프롬프트 (라이브러리: 이름 또는 이름@버전, 비우면 내장)", "type": "text", "required": False},
     {"name": "prompt_reviewer", "label": "심사자 프롬프트 (라이브러리: 이름 또는 이름@버전, 비우면 내장)", "type": "text", "required": False},
 ]
@@ -267,8 +300,11 @@ def run_overrides(s: dict) -> dict:
     llm = {"mode": s["mode"], "max_tokens": s["max_tokens"]}
     if s["mode"] == "hchat":
         llm.update(model=s["model_writer"], models={"reviewer": s["model_reviewer"]})
+    agents = s.get("loop_agents") or []
+    if s["mode"] == "hchat":
+        llm["models"].update({f"loop:{a['id']}": a["model"] for a in agents})
     return {"llm": llm, "pass_score": s["pass_score"], "max_rounds": s["max_rounds"], "budget_usd": s["budget_usd"],
-            "step_mode": s["step_mode"], "rubric": PROJECT_RUBRIC}
+            "step_mode": s["step_mode"], "rubric": PROJECT_RUBRIC, **({"loop": s["loop"], "loop_agents": agents} if s.get("loop") else {})}
 
 
 EVIDENCE_CHARS = 6000  # how much of the user's material one prompt carries

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class Criterion(BaseModel):
@@ -23,6 +23,39 @@ class LLMConfig(BaseModel):
     # fake only: total score returned per review call, in order (last value repeats)
     scenario: list[float] = Field(default_factory=lambda: [5.0, 7.0, 9.0], min_length=1)
     delay_ms: int = Field(default=0, ge=0)  # fake only: simulated latency per call (to watch a run live)
+
+
+class LoopAgent(BaseModel):
+    """An agent that sits inside the writing loop: it reads the current draft and says what to fix. It cannot change the draft or the score —
+    its note is handed to the writer with the reviewer's feedback."""
+
+    id: str = Field(pattern=r"^[A-Za-z0-9]{1,12}$")
+    label: str = Field(min_length=1, max_length=30)
+    guidance: str = Field(min_length=1, max_length=4000)
+    model: str = "claude-haiku-4-5"
+
+
+DEFAULT_LOOP = ["write", "review"]
+MAX_LOOP_STEPS = 6
+
+
+def validate_loop(steps: list[str], agent_ids: list[str]) -> None:
+    """A loop may add agents and reorder them, never drop what makes it a loop with guards: one write, then one review (which carries the
+    code checks and the score), each at most once. Budget metering, the stop rules and the human decision at the end are not steps: they
+    cannot be left out. Raises ValueError with the reason."""
+    if len(set(agent_ids)) != len(agent_ids):
+        raise ValueError("loop agent ids must be unique")
+    if len(steps) > MAX_LOOP_STEPS:
+        raise ValueError(f"a loop has at most {MAX_LOOP_STEPS} steps")
+    if len(set(steps)) != len(steps):
+        raise ValueError("a step may appear only once in a loop")
+    if steps.count("write") != 1 or steps.count("review") != 1:
+        raise ValueError("a loop needs exactly one 'write' and one 'review'")
+    if steps.index("write") > steps.index("review"):
+        raise ValueError("'write' must come before 'review' in a loop")
+    for t in steps:
+        if t not in ("write", "review") and not (t.startswith("agent:") and t[6:] in agent_ids):
+            raise ValueError(f"unknown loop step {t!r} (write, review, or agent:<id> of a loop agent)")
 
 
 class Pricing(BaseModel):
@@ -44,6 +77,8 @@ class RunConfig(BaseModel):
     step_mode: bool = False  # pause for a human decision after every round, not only when the loop ends
     prompts: dict[str, str] = Field(default_factory=dict)  # role -> template text; a role left out uses the workflow's built-in prompt
     prompt_refs: dict[str, str] = Field(default_factory=dict)  # role -> "name@version" it came from (provenance only)
+    loop: list[str] = Field(default_factory=lambda: list(DEFAULT_LOOP))  # what one round does, in order: "write", "review", "agent:<id>"
+    loop_agents: list[LoopAgent] = Field(default_factory=list)
 
     @field_validator("rubric")
     @classmethod
@@ -52,6 +87,11 @@ class RunConfig(BaseModel):
         if len(set(names)) != len(names):  # a duplicate would silently overwrite its twin when scores are looked up by name
             raise ValueError("rubric criterion names must be unique")
         return v
+
+    @model_validator(mode="after")
+    def _loop_is_sound(self):
+        validate_loop(self.loop, [a.id for a in self.loop_agents])
+        return self
 
     def price_for(self, model: str) -> Pricing:
         return self.pricing_models.get(model, self.pricing)

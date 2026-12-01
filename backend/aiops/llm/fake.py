@@ -37,6 +37,9 @@ class FakeLLM:
                       "use": "지원동기"} for s in (meta.get("sources") or [])[:2]]
             text = json.dumps({"items": picks}, ensure_ascii=False)
             return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text))
+        if purpose == "critic":  # a short, plainly fake note that says which agent wrote it and in which round
+            text = f"(가짜 점검 '{meta.get('label', '')}' · R{meta.get('round', '?')}) 첫 문장을 더 구체적으로 고칠 것"
+            return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text))
         if purpose == "qplan":  # one card per question built from words really in the question, the first material and the first brief item (so a free run exercises the whole path)
             first_e = " ".join(next(iter(meta.get("evidence") or [{"text": ""}]))["text"].split())[:30]
             first_b = (meta.get("items") or [{}])[0].get("id")
