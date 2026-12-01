@@ -23,6 +23,13 @@ from .tools import BY_KEY, CONSUMERS, can_use, check_access, default_access
 
 MODEL = "claude-haiku-4-5"
 MAX_CUSTOM = 20
+SETTING_KEYS = ("model", "budget_usd", "guidance", "searches")  # what a built-in agent can be set to, where it has the setting (the office says which)
+STEP_DESC = {  # the steps a program runs (no model decides when to call them)
+    "company": ("DART 공시 API로 회사 정보·공시 목록·직원 수·재무·사업 내용을 가져와 적습니다. 모델 없이 코드가 하고 무료입니다.", "회사 이름", "공시 정보 (API가 준 그대로)"),
+    "intake": ("붙여넣은 글이나 이미지에서 회사·직무·공고 원문·문항(글자 수 포함)을 읽습니다. 모델이 읽은 것이 원문에 글자 그대로 있는지 코드가 확인합니다.", "붙여넣은 글 또는 이미지", "회사, 직무, 공고 원문, 문항"),
+    "converter": ("PDF·이미지 자료를 글로 옮깁니다. 글자 층이 정상인 쪽은 무료로, 깨진 쪽만 모델로 읽고 그 결과는 검수 전으로 둡니다.", "PDF·이미지 파일", "자료 글 (검수 전일 수 있음)"),
+    "linkreader": ("공고 링크의 글을 읽고, 공고가 이미지면 이미지를 받아 읽습니다. 공개 인터넷 주소만 읽고 사내·내부 주소는 막습니다.", "공고 링크", "공고 글 또는 이미지"),
+}
 CURRENT: "AgentRegistry | None" = None  # the registry of the app that was made last: settings validation asks it which added agents exist
 
 
@@ -45,7 +52,7 @@ class AgentRegistry:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             data = {}
-        return {"tools": dict(data.get("tools") or {}), "custom": dict(data.get("custom") or {})}
+        return {"tools": dict(data.get("tools") or {}), "custom": dict(data.get("custom") or {}), "settings": dict(data.get("settings") or {})}
 
     def _save(self, data: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -67,7 +74,38 @@ class AgentRegistry:
         acc.update({cid: list(a.get("tools", [])) for cid, a in data["custom"].items()})
         return acc
 
+    def settings_of(self, agent: str) -> dict:
+        """What a person set for a built-in agent ({"model", "budget_usd", "guidance", "searches"}, only those set): the rest is the code's default."""
+        with self._lock:
+            return dict(self._load()["settings"].get(agent) or {})
+
+    def all_settings(self) -> dict[str, dict]:
+        with self._lock:
+            return {k: dict(v) for k, v in self._load()["settings"].items()}
+
     # ---- changing ----
+    def set_settings(self, agent: str, values: dict, reset: list[str] | None = None) -> dict:
+        """Set (and/or reset to the code's default) what a built-in agent uses. `values` have been checked against the office's own limits."""
+        for k in list(values) + list(reset or []):
+            if k not in SETTING_KEYS:
+                raise AgentError(f"알 수 없는 설정입니다: {k}")
+        if "model" in values and not re.fullmatch(r"[\w.\-]{1,60}", str(values["model"])):
+            raise AgentError("모델 이름이 올바르지 않습니다")
+        if "guidance" in values and len(str(values["guidance"])) > 4000:
+            raise AgentError("지침은 4000자 이하여야 합니다")
+        with self._lock:
+            data = self._load()
+            cur = dict(data["settings"].get(agent) or {})
+            cur.update(values)
+            for k in reset or []:
+                cur.pop(k, None)
+            if cur:
+                data["settings"][agent] = cur
+            else:
+                data["settings"].pop(agent, None)
+            self._save(data)
+            return cur
+
     def set_tools(self, agent: str, tools: list[str]) -> list[str]:
         """The tools a built-in agent may use. An added agent's tools are changed with `update_custom`."""
         if agent not in CONSUMERS:

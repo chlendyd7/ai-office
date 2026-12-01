@@ -274,3 +274,117 @@ def test_a_projects_view_of_the_tools_says_which_of_its_choices_are_its_own_exce
     client.put(f"/api/projects/{pid}", json={"settings": {"tool_access": {"researcher": ["web_search"]}}})
     v = client.get(f"/api/projects/{pid}/tools").json()
     assert v["overrides"] == {"researcher": ["web_search"]} and v["access"]["researcher"] == ["web_search"]
+
+
+# ---- what an agent is, and what it is set to ----
+def row(c, key):
+    return next(r for r in c.get("/api/agent-registry").json()["agents"] if r["key"] == key)
+
+
+def test_every_agent_says_what_it_does_what_it_reads_and_what_it_produces(client):
+    for r in client.get("/api/agent-registry").json()["agents"]:
+        assert r["desc"] and r["reads"] and r["writes"], r["key"]  # no agent is just a name
+    r = row(client, "researcher")
+    assert "웹을 검색" in r["desc"] and r["settings"]["model"] == {"value": "claude-haiku-4-5", "default": "claude-haiku-4-5", "own": False, "setting": "model_researcher"}
+    assert set(r["settings"]) == {"model", "budget_usd", "guidance", "searches"} and r["has_prompt"] is True
+    assert set(row(client, "checker")["settings"]) == {"model", "guidance"} and row(client, "company")["settings"] == {} and row(client, "company")["has_prompt"] is False
+
+
+def test_an_agent_shows_the_prompt_it_works_from(client):
+    d = client.get("/api/agent-registry/researcher").json()
+    assert "기업 조사 담당" in d["prompt"] and "고정된 규칙" in d["prompt_note"] and d["desc"]
+    assert "문항 분석 담당" in client.get("/api/agent-registry/analyst").json()["prompt"]
+    w = client.get("/api/agent-registry/writer").json()
+    assert w["prompt"] and "/prompts" in w["prompt_note"] and "prompt_writer" in w["prompt_note"]
+    assert client.get("/api/agent-registry/company").json()["prompt"] == ""  # a step run by code has no prompt
+    assert client.get("/api/agent-registry/nope").status_code == 404
+    cid = added(client)
+    c = client.get(f"/api/agent-registry/{cid}").json()
+    assert "면접관이 되물을 곳을 찾는다" in c["prompt"] and "새로운 경험·수치·사실을 만들어 내지 마세요" in c["prompt"]  # its instruction inside the fixed rules it works under
+
+
+def test_an_agents_settings_can_be_changed_and_taken_back(client):
+    r = client.put("/api/agent-registry/researcher/settings", json={"model": "claude-sonnet-5", "budget_usd": 0.3, "searches": 2, "guidance": "채용 정보를 우선"}).json()
+    s = r["settings"]
+    assert s["model"]["value"] == "claude-sonnet-5" and s["model"]["own"] and s["model"]["default"] == "claude-haiku-4-5"
+    assert s["budget_usd"]["value"] == 0.3 and s["searches"]["value"] == 2 and s["guidance"]["value"] == "채용 정보를 우선"
+    r = client.put("/api/agent-registry/researcher/settings", json={"reset": ["model", "searches"]}).json()
+    assert r["settings"]["model"]["own"] is False and r["settings"]["model"]["value"] == "claude-haiku-4-5" and r["settings"]["budget_usd"]["own"] is True
+    r = client.put("/api/agent-registry/researcher/settings", json={"budget_usd": 0.15, "guidance": ""}).json()  # an empty text is "take it back"
+    assert r["settings"]["guidance"]["own"] is False
+
+
+@pytest.mark.parametrize("agent,body,code", [
+    ("researcher", {"budget_usd": 9}, 400), ("researcher", {"searches": 0}, 400), ("researcher", {"searches": 99}, 400), ("researcher", {"model": "bad model!"}, 400),
+    ("researcher", {"guidance": "가" * 4001}, 400), ("checker", {"budget_usd": 0.1}, 400), ("writer", {"searches": 2}, 400), ("company", {"model": "x"}, 404), ("nope", {"model": "x"}, 404),
+    ("researcher", {"reset": ["nope"]}, 400), ("briefer", {"guidance": "지침"}, 400),
+])
+def test_a_setting_the_office_cannot_take_is_refused_with_the_reason(client, agent, body, code):
+    r = client.put(f"/api/agent-registry/{agent}/settings", json=body)
+    assert r.status_code == code, r.text
+    if agent == "researcher":
+        assert all(not v["own"] for v in row(client, "researcher")["settings"].values())  # a refused change changed nothing
+
+
+def test_a_project_follows_the_agents_unless_it_says_otherwise_and_is_never_frozen(client):
+    pid = project(client)
+    client.put("/api/agent-registry/researcher/settings", json={"model": "claude-sonnet-5"})
+    assert client.get(f"/api/projects/{pid}").json()["settings"]["model_researcher"] == "claude-sonnet-5"  # a project made BEFORE the change follows it
+    client.put(f"/api/projects/{pid}", json={"settings": {"max_rounds": 2}})  # saving something else does not freeze the rest
+    client.put("/api/agent-registry/researcher/settings", json={"model": "claude-haiku-4-5", "budget_usd": 0.4})
+    s = client.get(f"/api/projects/{pid}").json()["settings"]
+    assert s["max_rounds"] == 2 and s["model_researcher"] == "claude-haiku-4-5" and s["research_budget_usd"] == 0.4
+    client.put(f"/api/projects/{pid}", json={"settings": {"model_researcher": "claude-opus-5"}})  # the project says its own
+    client.put("/api/agent-registry/researcher/settings", json={"model": "claude-sonnet-5"})
+    s = client.get(f"/api/projects/{pid}").json()["settings"]
+    assert s["model_researcher"] == "claude-opus-5" and s["research_budget_usd"] == 0.4  # its word wins; the rest still follows
+
+
+def test_a_new_project_follows_the_agents_too_and_a_bad_global_value_cannot_get_in(client):
+    client.put("/api/agent-registry/analyst/settings", json={"model": "claude-haiku-4-5", "budget_usd": 0.4})
+    pid = client.post("/api/projects", json={"office": "career", "brief": {"company": "A사", "role": "개발"}}).json()["project"]["id"]
+    s = client.get(f"/api/projects/{pid}").json()["settings"]
+    assert s["model_analyst"] == "claude-haiku-4-5" and s["analyst_budget_usd"] == 0.4
+    client.put("/api/agent-registry/analyst/settings", json={"reset": ["model", "budget_usd"]})
+    s = client.get(f"/api/projects/{pid}").json()["settings"]
+    assert s["model_analyst"] == "claude-sonnet-5" and s["analyst_budget_usd"] == 0.15  # nothing was frozen at creation
+
+
+def test_the_extra_instruction_of_an_agent_reaches_its_prompt(client):
+    pid = project(client)
+    client.put("/api/agent-registry/researcher/settings", json={"guidance": "ZZ-채용정보를-우선하세요"})
+    assert client.post(f"/api/projects/{pid}/research", json={}).status_code == 200
+    prompts = [e["prompt"] for r in client.get("/api/runs").json() for e in client.get(f"/api/runs/{r['run_id']}").json()["events"] if e["type"] == "llm_call" and e.get("searches")]
+    assert prompts and all("ZZ-채용정보를-우선하세요" in p for p in prompts)
+
+
+def test_the_cost_shown_before_sending_follows_the_agents_budgets(client):
+    before = client.get("/api/outbox").json()["cost"]["hchat"]["base"]
+    client.put("/api/agent-registry/analyst/settings", json={"budget_usd": 0.65})
+    assert round(client.get("/api/outbox").json()["cost"]["hchat"]["base"] - before, 4) == 0.5  # 0.15 -> 0.65
+
+
+def test_an_added_agent_is_set_the_same_way_and_survives(client):
+    cid = added(client, tools=())
+    r = client.put(f"/api/agent-registry/{cid}/settings", json={"model": "claude-sonnet-5", "budget_usd": 0.2, "guidance": "더 날카롭게 본다"}).json()
+    assert r["model"] == "claude-sonnet-5" and r["budget_usd"] == 0.2 and r["guidance"] == "더 날카롭게 본다"
+    assert client.put(f"/api/agent-registry/{cid}/settings", json={"budget_usd": 5}).status_code == 400
+
+
+def test_a_project_made_by_sending_a_posting_follows_the_agents_too(client):
+    rid = client.post("/api/library/resources", json={"name": "내 경험", "text": EVIDENCE}).json()["id"]
+    client.put(f"/api/library/resources/{rid}", json={"verified": True})
+    out = client.post("/api/outbox/send", json={"brief": {"company": "A사", "role": "개발"}, "jd_text": JD, "items": [{"title": "지원동기를 쓰시오", "spec": {"max_chars": 500}}], "mode": "fake", "confirm_real": False, "intake_run_id": ""}).json()
+    pid = out["project_id"]
+    client.put("/api/agent-registry/matcher/settings", json={"model": "claude-sonnet-5"})
+    assert client.get(f"/api/projects/{pid}").json()["settings"]["model_matcher"] == "claude-sonnet-5"  # nothing was frozen when the posting was sent
+
+
+def test_the_registry_itself_refuses_a_setting_it_does_not_know(tmp_path):
+    reg = AgentRegistry(tmp_path / "agents.json")
+    with pytest.raises(AgentError, match="알 수 없는 설정"):
+        reg.set_settings("researcher", {"nope": 1})
+    with pytest.raises(AgentError, match="알 수 없는 설정"):
+        reg.set_settings("researcher", {}, reset=["nope"])
+    assert reg.set_settings("researcher", {"model": "claude-sonnet-5"}) == {"model": "claude-sonnet-5"} and reg.settings_of("researcher") == {"model": "claude-sonnet-5"}
+    assert reg.set_settings("researcher", {}, reset=["model"]) == {} and reg.all_settings() == {}  # nothing left set: the entry is gone

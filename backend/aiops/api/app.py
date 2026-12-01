@@ -148,6 +148,14 @@ class FromIntakeReq(BaseModel):
     intake_run_id: str = ""
 
 
+class AgentSettingsReq(BaseModel):
+    model: str | None = None
+    budget_usd: float | None = None
+    guidance: str | None = None
+    searches: int | None = None
+    reset: list[str] = []  # settings to take back to the code's default
+
+
 class AgentToolsReq(BaseModel):
     tools: list[str]
 
@@ -750,11 +758,28 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         return {"ok": True}
 
     # ---- offices and their projects ----
-    def project_or_404(project_id: str) -> dict:
+    def global_defaults() -> dict:
+        """What the agents were set to (model, budget, extra instruction, searches), as the settings names a project uses: the layer between the code's
+        default and what a project itself says. A project stores only what it says; the rest follows the agents."""
+        out = {}
+        office = OFFICES.get(OUTBOX_OFFICE)
+        for key, vals in agents_reg.all_settings().items():
+            ag = next((a for a in (office.agents if office else []) if a["key"] == key), None)
+            for gk, v in vals.items():
+                if ag and gk in ag.get("fields", {}):
+                    out[ag["fields"][gk]] = v
+        return out
+
+    def raw_project_or_404(project_id: str) -> dict:
         try:
             return projects.get_project(project_id)
         except KeyError:
             raise HTTPException(404, f"project not found: {project_id}")
+
+    def project_or_404(project_id: str) -> dict:
+        """The project with its settings as they apply: what the agents were set to, changed by what the project itself says."""
+        p = raw_project_or_404(project_id)
+        return {**p, "settings": {**global_defaults(), **p["settings"]}} if p["office"] == OUTBOX_OFFICE else p
 
     def office_or_400(key: str):
         office = OFFICES.get(key)
@@ -882,8 +907,8 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
     def projects_create(req: ProjectReq):
         office = office_or_400(req.office)
         brief = clean(office.clean_brief, req.brief)
-        settings = clean(office.clean_settings, req.settings)
-        pid = clean(projects.create_project, office.key, req.title or office.title_for(brief), brief, req.notes, settings)
+        cleaned = clean(office.clean_settings, {**global_defaults(), **req.settings})  # checked as it will apply; stored: only what was said
+        pid = clean(projects.create_project, office.key, req.title or office.title_for(brief), brief, req.notes, {k: v for k, v in cleaned.items() if k in req.settings})
         return project_view(pid)
 
     @app.post("/api/projects/intake")
@@ -913,7 +938,8 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         brief = clean(office.clean_brief, req.brief)
         kind = office.intake["kind"]
         specs = [(it.title, clean(office.clean_spec, kind, it.spec)) for it in req.items]
-        pid = clean(projects.create_project, office.key, office.title_for(brief), brief, "", clean(office.clean_settings, {}))
+        clean(office.clean_settings, global_defaults())
+        pid = clean(projects.create_project, office.key, office.title_for(brief), brief, "", {})  # nothing frozen: the project follows the agents
         try:
             role = office.default_own_role
             if req.jd_text.strip():
@@ -942,7 +968,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         the free fake spends nothing."""
         if mode != "hchat":
             return {"base": 0.0, "per_item": 0.0}
-        st = office_or_400(OUTBOX_OFFICE).clean_settings({})
+        st = office_or_400(OUTBOX_OFFICE).clean_settings(global_defaults())
         return {"base": round(st["matching_budget_usd"] + st["brief_budget_usd"] + st["analyst_budget_usd"] + st["research_budget_usd"], 4), "per_item": st["budget_usd"]}
 
     def outbox_estimate(n_items: int, mode: str) -> float:
@@ -1015,7 +1041,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         view = projects_from_intake(FromIntakeReq(office=OUTBOX_OFFICE, brief=req.brief, jd_text=req.jd_text, items=req.items, attach_library=True, intake_run_id=req.intake_run_id))
         pid = view["project"]["id"]
         try:
-            projects_update(pid, ProjectUpdateReq(settings={"mode": req.mode, "project_budget_usd": min(20.0, max(office_or_400(OUTBOX_OFFICE).clean_settings({})["project_budget_usd"], est))}))
+            projects_update(pid, ProjectUpdateReq(settings={"mode": req.mode, "project_budget_usd": min(20.0, max(office_or_400(OUTBOX_OFFICE).clean_settings(global_defaults())["project_budget_usd"], est))}))
             started = pipeline_start(pid, PipelineReq(confirm_real=req.confirm_real))
         except BaseException:
             projects.delete_project(pid)  # no half-made application
@@ -1028,10 +1054,14 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
 
     @app.put("/api/projects/{project_id}")
     def projects_update(project_id: str, req: ProjectUpdateReq):
-        office = office_or_400(project_or_404(project_id)["office"])
+        office = office_or_400(raw_project_or_404(project_id)["office"])
         brief = clean(office.clean_brief, req.brief) if req.brief is not None else None
         title = req.title if req.title is not None else (office.title_for(brief) if brief is not None else None)
-        settings = clean(office.clean_settings, {**project_or_404(project_id)["settings"], **req.settings}) if req.settings is not None else None
+        settings = None
+        if req.settings is not None:
+            said = {**raw_project_or_404(project_id)["settings"], **req.settings}  # what the project says (not what it merely follows)
+            cleaned = clean(office.clean_settings, {**global_defaults(), **said})
+            settings = {k: v for k, v in cleaned.items() if k in said}
         clean(projects.update_project, project_id, title, brief, req.notes, settings)
         return project_view(project_id)
 
@@ -1320,6 +1350,10 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         """Every tool: what it is, whether its key is set (never the key), who may use it by default, and its use so far."""
         return tools_mod.view({}, store, projects, agents_reg.access())
 
+    def linkless_critic_prompt(guidance: str) -> str:
+        from ..workflows import cover_letter as cl
+        return cl.CRITIC_RULES + f"[지침] {guidance}\n[지원 직무] …\n[문항] …\n[직무 설명] …\n[자기소개서] …"
+
     def agent_rows() -> list[dict]:
         office = office_or_400("career")
         acc, custom = agents_reg.access(), agents_reg.custom()
@@ -1330,10 +1364,25 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 if f"agent:{cid}" in loop:
                     used[cid].append(pr["title"])
         models = {a["key"] for a in office.agents}
-        rows = [{"key": a["key"], "label": a["label"], "kind": "builtin", "stage": a["stage"], "tools": acc.get(a["key"], []), "can_use": tools_mod.can_use(a["key"])} for a in office.agents]
-        rows += [{"key": k, "label": label, "kind": "step", "stage": "", "tools": acc.get(k, []), "can_use": tools_mod.can_use(k)} for k, label in tools_mod.CONSUMERS.items() if k not in models]
+        base, own = office.clean_settings({}), agents_reg.all_settings()
+
+        def settings_row(a: dict) -> dict:
+            """What this agent is set to: the value in use, the code's default, and whether a person changed it."""
+            out = {}
+            for gk, name in a.get("fields", {}).items():
+                mine = own.get(a["key"], {})
+                out[gk] = {"value": mine.get(gk, base.get(name, "")), "default": base.get(name, ""), "own": gk in mine, "setting": name}
+            return out
+
+        rows = [{"key": a["key"], "label": a["label"], "kind": "builtin", "stage": a["stage"], "tools": acc.get(a["key"], []), "can_use": tools_mod.can_use(a["key"]),
+                 "desc": a.get("desc", ""), "reads": a.get("reads", ""), "writes": a.get("writes", ""), "settings": settings_row(a), "has_prompt": bool(a.get("prompt")),
+                 "prompt_role": a.get("prompt_role")} for a in office.agents]
+        rows += [{"key": k, "label": label, "kind": "step", "stage": "", "tools": acc.get(k, []), "can_use": tools_mod.can_use(k), "desc": agents_mod.STEP_DESC.get(k, ("", "", ""))[0],
+                  "reads": agents_mod.STEP_DESC.get(k, ("", "", ""))[1], "writes": agents_mod.STEP_DESC.get(k, ("", "", ""))[2], "settings": {}, "has_prompt": False, "prompt_role": None}
+                 for k, label in tools_mod.CONSUMERS.items() if k not in models]
         rows += [{"key": cid, "label": a["label"], "kind": "custom", "stage": "loop", "guidance": a["guidance"], "model": a["model"], "budget_usd": a["budget_usd"], "tools": acc.get(cid, []),
-                  "can_use": tools_mod.can_use("", custom=True), "used_by": used[cid]} for cid, a in custom.items()]
+                  "can_use": tools_mod.can_use("", custom=True), "used_by": used[cid], "desc": "루프 안에서 지금 글을 읽고 고칠 점을 말합니다. 글이나 점수는 바꾸지 못하고, 그 말은 다음 작성에 심사 피드백과 함께 전달됩니다.",
+                  "reads": "지금의 글, 문항, 공고", "writes": "고칠 점 (3줄 이내)", "settings": {}, "has_prompt": True, "prompt_role": None} for cid, a in custom.items()]
         return rows
 
     @app.get("/api/agent-registry")
@@ -1341,6 +1390,53 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         """Every agent in one list: the built-in model agents, the steps that run tools, and the agents a person added — each with the tools it may
         use now and the tools it could be given."""
         return {"agents": agent_rows(), "tools": [{"key": t.key, "label": t.label, "configurable": t.configurable, "for_custom": t.for_custom} for t in tools_mod.TOOLS]}
+
+    @app.get("/api/agent-registry/{key}")
+    def agent_detail(key: str):
+        """One agent in full: what it does, what it is set to, and the prompt it works from (the rules written in code, or the instruction of an added agent)."""
+        row = next((r for r in agent_rows() if r["key"] == key), None)
+        if row is None:
+            raise HTTPException(404, f"agent not found: {key}")
+        office = office_or_400(OUTBOX_OFFICE)
+        ag = next((a for a in office.agents if a["key"] == key), None)
+        prompt = ""
+        if row["kind"] == "custom":
+            prompt = linkless_critic_prompt(row["guidance"])
+        elif ag and ag.get("prompt"):
+            import importlib
+            prompt = "\n".join(str(getattr(importlib.import_module(ref.split(":")[0]), ref.split(":")[1])) for ref in ag["prompt"])
+        note = ""
+        if row.get("prompt_role"):
+            note = "이 틀은 프롬프트 화면(/prompts)에서 저장한 프롬프트로 바꿔 쓸 수 있습니다 (프로젝트 설정 prompt_" + row["prompt_role"] + "). 아래는 지금 내장된 틀입니다."
+        elif row["kind"] == "builtin":
+            note = "이 프롬프트는 코드에 고정된 규칙입니다(인용 확인 같은 가드가 이 규칙에 묶여 있습니다). 바꿀 수 있는 것은 모델·예산·추가 지침입니다."
+        return {**row, "prompt": prompt, "prompt_note": note}
+
+    @app.put("/api/agent-registry/{key}/settings")
+    def agent_settings_set(key: str, req: AgentSettingsReq):
+        """Set what an agent uses (model, budget, extra instruction, searches). It applies to every project that does not say otherwise itself;
+        an empty value (or `reset`) takes the setting back to the code's default."""
+        office = office_or_400(OUTBOX_OFFICE)
+        if key in agents_reg.custom():
+            try:
+                agents_reg.update_custom(key, guidance=req.guidance, model=req.model, budget_usd=req.budget_usd)
+            except agents_mod.AgentError as e:
+                raise HTTPException(400, str(e))
+            return next(r for r in agent_rows() if r["key"] == key)
+        ag = next((a for a in office.agents if a["key"] == key), None)
+        if ag is None:
+            raise HTTPException(404, f"agent not found: {key}")
+        given = {k: v for k, v in req.model_dump(exclude={"reset"}).items() if v is not None and v != ""}
+        reset = list(req.reset) + [k for k, v in req.model_dump(exclude={"reset"}).items() if v == ""]
+        for k in [*given, *reset]:
+            if k not in ag.get("fields", {}):
+                raise HTTPException(400, f"{ag['label']}에는 '{k}' 설정이 없습니다 (설정할 수 있는 것: {', '.join(ag.get('fields', {})) or '없음'})")
+        clean(office.clean_settings, {ag["fields"][k]: v for k, v in given.items()})  # the office's own limits (a budget range, a number of searches)
+        try:
+            agents_reg.set_settings(key, given, reset)
+        except agents_mod.AgentError as e:
+            raise HTTPException(400, str(e))
+        return next(r for r in agent_rows() if r["key"] == key)
 
     @app.put("/api/agent-registry/{key}/tools")
     def agent_tools_set(key: str, req: AgentToolsReq):
