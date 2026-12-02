@@ -71,15 +71,14 @@ def test_the_file_is_never_left_half_written(tmp_path):
 def test_an_added_agent_has_a_name_an_instruction_a_model_tools_and_a_budget(tmp_path):
     reg = AgentRegistry(tmp_path / "agents.json")
     a = reg.add_custom("면접관 시점", "면접관이 되물을 곳을 찾는다", tools=["web_search"], budget_usd=0.1)
-    assert len(a["id"]) == 8 and a["model"] == "claude-haiku-4-5" and a["tools"] == ["web_search"] and a["budget_usd"] == 0.1
+    assert len(a["id"]) == 8 and a["model"] == "claude-haiku-4-5" and a["tools"] == ["web_search"] and a["budget_usd"] == 1.0  # no budget to set: any value is ignored
     assert AgentRegistry(tmp_path / "agents.json").custom()[a["id"]] == a
     assert reg.access()[a["id"]] == ["web_search"]
 
 
 @pytest.mark.parametrize("kw,why", [
     (dict(label="", guidance="g"), "이름은 1~30자"), (dict(label="x" * 31, guidance="g"), "이름은 1~30자"), (dict(label="a", guidance=""), "지침은 1~4000자"),
-    (dict(label="a", guidance="g" * 4001), "지침은 1~4000자"), (dict(label="a", guidance="g", budget_usd=0), "예산은"), (dict(label="a", guidance="g", budget_usd=2), "예산은"),
-    (dict(label="a", guidance="g", budget_usd="많이"), "예산은 숫자"), (dict(label="a", guidance="g", model="bad model!"), "모델 이름"),
+    (dict(label="a", guidance="g" * 4001), "지침은 1~4000자"), (dict(label="a", guidance="g", model="bad model!"), "모델 이름"),
     (dict(label="a", guidance="g", tools=["dart"]), "쓸 수 없습니다"), (dict(label="a", guidance="g", tools=["link_read"]), "쓸 수 없습니다"), (dict(label="a", guidance="g", tools=["nope"]), "알 수 없는 도구"),
 ])
 def test_a_bad_added_agent_is_refused_with_the_reason(tmp_path, kw, why):
@@ -366,9 +365,9 @@ def test_the_cost_shown_before_sending_follows_the_agents_budgets(client):
 
 def test_an_added_agent_is_set_the_same_way_and_survives(client):
     cid = added(client, tools=())
-    r = client.put(f"/api/agent-registry/{cid}/settings", json={"model": "claude-sonnet-5", "budget_usd": 0.2, "guidance": "더 날카롭게 본다"}).json()
-    assert r["model"] == "claude-sonnet-5" and r["budget_usd"] == 0.2 and r["guidance"] == "더 날카롭게 본다"
-    assert client.put(f"/api/agent-registry/{cid}/settings", json={"budget_usd": 5}).status_code == 400
+    r = client.put(f"/api/agent-registry/{cid}/settings", json={"model": "claude-sonnet-5", "guidance": "더 날카롭게 본다"}).json()
+    assert r["model"] == "claude-sonnet-5" and r["guidance"] == "더 날카롭게 본다"
+    assert client.put(f"/api/agent-registry/{cid}/settings", json={"budget_usd": 5}).status_code == 200  # ignored, not refused
 
 
 def test_a_project_made_by_sending_a_posting_follows_the_agents_too(client):

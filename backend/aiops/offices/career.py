@@ -94,6 +94,20 @@ MAX_CUSTOM = 8
 MAX_LOOP_AGENTS = 4
 
 
+def check_variant_settings(st: dict) -> dict:
+    """`writer_agent` / `reviewer_agent`: empty (the built-in one) or the id of an added agent of that role. Anything else is refused with the reason."""
+    from ..core.agents import ROLE_LABEL, custom_ids
+
+    for key, role in (("writer_agent", "writer"), ("reviewer_agent", "reviewer")):
+        if key not in st:
+            continue
+        v = str(st.get(key) or "").strip()
+        if v and v not in custom_ids(role):
+            raise ValueError(f"{key}: '{v}'은(는) 추가한 {ROLE_LABEL[role]} 에이전트가 아닙니다 (도구 화면에서 먼저 만드세요)")
+        st = {**st, key: v}
+    return st
+
+
 def check_loop_settings(st: dict) -> dict:
     """`loop` (what one round does, in order) and `loop_agents` (the agents that may sit in it). A bad entry is refused with the reason."""
     from ..core.agents import custom_ids
@@ -112,7 +126,8 @@ def check_loop_settings(st: dict) -> dict:
             raise ValueError(f"loop agent {n}: must be an object")
         try:
             out.append(LoopAgent(id=str(a.get("id") or uuid.uuid4().hex[:6]), label=str(a.get("label", "")).strip(), guidance=str(a.get("guidance", "")).strip(),
-                                 model=str(a.get("model") or "claude-haiku-4-5").strip(), tools=a.get("tools") or []).model_dump())
+                                 model=str(a.get("model") or "claude-haiku-4-5").strip(), tools=a.get("tools") or [],
+                                 reads_review=bool(a.get("reads_review"))).model_dump())
         except ValueError as e:
             detail = e.errors()[0]["msg"] if hasattr(e, "errors") else str(e)
             raise ValueError(f"loop agent {n}: {detail} (이름 1~30자, 지침 1~4000자, id 영문·숫자 12자 이하)")
@@ -121,6 +136,40 @@ def check_loop_settings(st: dict) -> dict:
         raise ValueError("loop must be a list of step names")
     validate_loop(loop, [a["id"] for a in out] + sorted(custom_ids() - {a["id"] for a in out}))  # an agent added globally may be named too
     return {**st, "loop": loop, "loop_agents": out}
+
+
+def check_reviewer_settings(st: dict) -> dict:
+    """`reviewers` (extra reviewers that score at the same time as the main one; their totals are averaged) and `reviewer_min_score` (0 = off; else no draft
+    passes while any reviewer's own total is below it). A bad entry is refused with the reason."""
+    from ..core.config import MAX_REVIEWERS, Reviewer
+    import uuid
+
+    rs, mn = st.get("reviewers"), st.get("reviewer_min_score")
+    out = st
+    if rs is not None:
+        if not isinstance(rs, list) or len(rs) > MAX_REVIEWERS:
+            raise ValueError(f"reviewers must be a list of at most {MAX_REVIEWERS} reviewers (the main reviewer is not counted)")
+        clean_rs = []
+        for n, r in enumerate(rs, 1):
+            if not isinstance(r, dict):
+                raise ValueError(f"reviewer {n}: must be an object")
+            try:
+                clean_rs.append(Reviewer(id=str(r.get("id") or uuid.uuid4().hex[:6]), label=str(r.get("label", "")).strip(), model=str(r.get("model") or "").strip()).model_dump())
+            except ValueError as e:
+                detail = e.errors()[0]["msg"] if hasattr(e, "errors") else str(e)
+                raise ValueError(f"reviewer {n}: {detail} (이름 1~30자, id 영문·숫자 12자 이하)")
+        if len({r["id"] for r in clean_rs}) != len(clean_rs):
+            raise ValueError("reviewer ids must be unique")
+        out = {**out, "reviewers": clean_rs}
+    if mn is not None:
+        try:
+            v = float(mn)
+        except (TypeError, ValueError):
+            raise ValueError("reviewer_min_score must be a number")
+        if not 0 <= v <= 10:
+            raise ValueError("reviewer_min_score must be between 0 and 10 (0 = off)")
+        out = {**out, "reviewer_min_score": v}
+    return out
 
 
 MAX_RUBRIC = 8
@@ -170,7 +219,7 @@ def check_settings(st: dict) -> dict:
         from ..core.agents import custom_ids
         from ..core.tools import check_access
         st = {**st, "tool_access": check_access(st["tool_access"], custom_ids())}
-    st = check_rubric_settings(check_loop_settings(st))
+    st = check_reviewer_settings(check_rubric_settings(check_loop_settings(check_variant_settings(st))))
     ca = st.get("custom_agents")
     if ca is None:
         return st
@@ -295,7 +344,8 @@ SETTINGS_FIELDS = [
     {"name": "model_reviewer", "label": "심사자 모델", "type": "text", "default": "claude-sonnet-5"},
     {"name": "max_tokens", "label": "호출당 최대 출력 토큰", "type": "number", "default": 1500, "min": 16},
     {"name": "pass_score", "label": "통과 점수 (0~10)", "type": "decimal", "default": 8.0, "min": 0, "max": 10},
-    {"name": "max_rounds", "label": "라운드 상한 (문항 하나)", "type": "number", "default": 5},
+    {"name": "max_rounds", "label": "라운드 상한 (문항 하나)", "type": "number", "default": 5, "min": 1, "max": 30},
+    {"name": "evidence_chars", "label": "작성자가 한 번에 읽는 내 자료 분량 (글자 수 · 크면 구체적인 사례를 더 쓰지만 호출 비용이 조금 늘어납니다)", "type": "number", "default": 6000, "min": 1000, "max": 30000},
     {"name": "budget_usd", "label": "예산 USD (문항 하나)", "type": "decimal", "default": 0.5, "min": 0.001, "max": 5},
     {"name": "spread_material", "label": "(실험) 다른 문항에 이미 쓴 내용을 작성자에게 보여 주고 그 자료는 빼서 문항마다 다른 경험을 고르게 하기 — 짧은 이력서에서는 효과를 못 봄", "type": "bool", "default": False},
     {"name": "step_mode", "label": "라운드마다 멈춰서 확인 (단계 승인)", "type": "bool", "default": False},
@@ -319,8 +369,12 @@ SETTINGS_FIELDS = [
     {"name": "pipeline_enabled", "label": "전체 시작의 단계 켜기/끄기", "type": "json", "required": False},
     {"name": "custom_agents", "label": "추가한 에이전트", "type": "json", "required": False},
     {"name": "tool_access", "label": "도구 권한 (에이전트·단계마다 쓸 수 있는 도구; 비우면 기본)", "type": "json", "required": False},
+    {"name": "writer_agent", "label": "이 프로젝트의 작성자 (추가한 작성자 에이전트; 비우면 기본 작성자)", "type": "text", "required": False},
+    {"name": "reviewer_agent", "label": "이 프로젝트의 리뷰어 (추가한 리뷰어 에이전트; 비우면 기본 리뷰어)", "type": "text", "required": False},
     {"name": "loop", "label": "루프 순서 (한 라운드가 하는 일: write, review, agent:<id>)", "type": "json", "required": False},
     {"name": "loop_agents", "label": "루프 안에서 일하는 에이전트 (글을 읽고 고칠 점을 말함)", "type": "json", "required": False},
+    {"name": "reviewers", "label": "추가 리뷰어 (메인 리뷰어와 동시에 채점하고 점수는 평균; 이름·모델)", "type": "json", "required": False},
+    {"name": "reviewer_min_score", "label": "리뷰어 최저 점수 (0이면 끔. 아니면 어느 리뷰어든 이 점수 미만이면 통과하지 못함)", "type": "decimal", "default": 0, "min": 0, "max": 10},
     {"name": "rubric", "label": "리뷰어 평가 기준 (이름·가중치·무엇을 보는지; 비우면 기본 기준)", "type": "json", "required": False},
     {"name": "prompt_writer", "label": "작성자 프롬프트 (라이브러리: 이름 또는 이름@버전, 비우면 내장)", "type": "text", "required": False},
     {"name": "prompt_reviewer", "label": "심사자 프롬프트 (라이브러리: 이름 또는 이름@버전, 비우면 내장)", "type": "text", "required": False},
@@ -357,10 +411,10 @@ AGENTS = [
      "fields": {"model": "model_promptmaker"},
      "prompt": ["aiops.core.promptmaker:HEAD"]},
     {"key": "coach", "label": "에이전트 코치", "stage": "prompts", "prompt_role": None,
-     "desc": "에이전트를 만들 때 도와줍니다. 지침을 점검해 문제(지침 속 구절을 인용)와 고친 지침·이름·도구를 제안하고, 목적 한 줄로 첫 초안을 만들고, 만든 에이전트를 샘플 글에 시험으로 돌려 보여 줍니다. 제안만 하고 저장은 사람이 합니다.",
+     "desc": "에이전트를 만들 때 도와줍니다. 대화하듯 말로 에이전트를 함께 만들고(이름·지침·도구를 제안), 지침을 점검해 문제(지침 속 구절을 인용)와 고친 지침을 제안하고, 목적 한 줄로 첫 초안을 만들고, 만든 에이전트를 샘플 글에 시험으로 돌려 보여 줍니다. 제안만 하고 저장은 사람이 합니다.",
      "reads": "만들려는 에이전트의 이름·지침·도구, 또는 목적 한 줄", "writes": "점검 의견과 개선안, 첫 초안, 시험 결과 (모두 제안)",
      "fields": {"model": "model_coach", "budget_usd": "coach_budget_usd"},
-     "prompt": ["aiops.core.agentcoach:CHECK_HEAD", "aiops.core.agentcoach:DRAFT_HEAD"]},
+     "prompt": ["aiops.core.agentcoach:TALK_HEAD", "aiops.core.agentcoach:CHECK_HEAD", "aiops.core.agentcoach:DRAFT_HEAD"]},
     {"key": "writer", "label": "작성자", "stage": "drafting", "prompt_role": "writer",
      "desc": "문항 답변을 씁니다. 내 근거 자료, 회사 이야기, 문항 분석을 받아 쓰고, 심사자의 피드백과 루프 에이전트의 점검 의견대로 고쳐 씁니다. 자료에 없는 사실은 쓰지 않습니다.",
      "reads": "문항, 근거 자료, 회사 이야기, 문항 분석, 피드백", "writes": "답변 초안",
@@ -382,13 +436,17 @@ def run_overrides(s: dict) -> dict:
     if s["mode"] == "hchat":
         llm.update(model=s["model_writer"], models={"reviewer": s["model_reviewer"]})
     agents = s.get("loop_agents") or []
+    reviewers = s.get("reviewers") or []
     if s["mode"] == "hchat":
         llm["models"].update({f"loop:{a['id']}": a["model"] for a in agents})
+        llm["models"].update({f"reviewer:{r['id']}": r.get("model") or s["model_reviewer"] for r in reviewers})
     return {"llm": llm, "pass_score": s["pass_score"], "max_rounds": s["max_rounds"], "budget_usd": s["budget_usd"],
-            "step_mode": s["step_mode"], "rubric": s.get("rubric") or PROJECT_RUBRIC, **({"loop": s["loop"], "loop_agents": agents} if s.get("loop") else {})}
+            "step_mode": s["step_mode"], "rubric": s.get("rubric") or PROJECT_RUBRIC, **({"loop": s["loop"], "loop_agents": agents} if s.get("loop") else {}),
+            "reviewers": reviewers, "min_score": s.get("reviewer_min_score") or 0}
 
 
-EVIDENCE_CHARS = 6000  # how much of the user's material one prompt carries
+EVIDENCE_CHARS = 6000  # how much of the user's material one prompt carries, unless the project says otherwise (setting `evidence_chars`)
+EVIDENCE_MIN, EVIDENCE_MAX = 1000, 30000
 
 
 TAKEN_CHARS = 300  # how much of each other answer the writer is shown
@@ -403,7 +461,12 @@ def build_input(project: dict, d: dict, snap: dict, taken: list[dict] | None = N
     jd = "\n\n".join([r["text"] for r in by_role("brief")] + [f"[참고: {r['name']}]\n{r['text']}" for r in by_role("reference")])
     others = [t for t in (taken or []) if t["id"] != d["id"] and t["text"].strip()][:MAX_TAKEN]
     # spreading by allocation: what the other answers already used is left out of THIS question's material (unless too little would remain)
-    sel = select_evidence(by_role("evidence"), "\n".join([d["title"], spec.get("guidance", ""), jd[:2000]]), EVIDENCE_CHARS,
+    try:
+        room = int((project.get("settings") or {}).get("evidence_chars") or EVIDENCE_CHARS)
+    except (TypeError, ValueError):
+        room = EVIDENCE_CHARS
+    room = max(EVIDENCE_MIN, min(EVIDENCE_MAX, room))
+    sel = select_evidence(by_role("evidence"), "\n".join([d["title"], spec.get("guidance", ""), jd[:2000]]), room,
                           exclude=used_passages(by_role("evidence"), [t["text"] for t in others]) if others else None)
     inp = {"title": project["title"], "job": brief.get("role", ""), "company": brief.get("company", ""), "question": d["title"],
            "draft": d["final_content"] or "",  # an approved answer is the starting point when the question is worked on again
@@ -423,8 +486,8 @@ CAREER = Office(
     label="취업 오피스",
     brief_fields=[
         {"name": "company", "label": "회사", "type": "text", "required": True},
-        {"name": "role", "label": "직무", "type": "text", "required": True},
-        {"name": "source_url", "label": "공고 링크 (참고용, 자동으로 읽지 않음)", "type": "text", "required": False},
+        {"name": "role", "label": "직무", "type": "text", "required": False},
+        {"name": "source_url", "label": "공고 링크 (참고용)", "type": "text", "required": False},
     ],
     resource_roles=["evidence", "brief", "reference"],  # my material | the job description | background
     role_labels={"evidence": "근거 (내 자료)", "brief": "직무 설명", "reference": "참고"},

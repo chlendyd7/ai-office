@@ -140,6 +140,27 @@ MIGRATIONS: dict[int, list[str]] = {
     ],
     # v3: per-project settings (models per agent, loop settings...), declared by the office, stored as JSON
     3: ["ALTER TABLE projects ADD COLUMN settings TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings))"],
+    # v4: chats (docs/design-chat.md). A message's `meta` holds what is not text: for a tool message the agent called, its arguments, cost and run.
+    4: [
+        """CREATE TABLE chats (
+            id         TEXT PRIMARY KEY,
+            title      TEXT NOT NULL,
+            mode       TEXT NOT NULL DEFAULT 'fake',
+            model      TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""",
+        "CREATE INDEX chats_by_update ON chats (updated_at)",
+        """CREATE TABLE chat_messages (
+            chat_id    TEXT NOT NULL,
+            seq        INTEGER NOT NULL,
+            role       TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'tool')),
+            content    TEXT NOT NULL,
+            meta       TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(meta)),
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (chat_id, seq)
+        ) WITHOUT ROWID""",
+    ],
 }
 
 

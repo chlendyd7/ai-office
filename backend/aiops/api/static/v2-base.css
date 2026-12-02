@@ -1,0 +1,47 @@
+/* v2 공통: 색·글꼴·바탕·왼쪽 메뉴. 모든 v2 화면이 /v2/base.css 로 불러옴. 색은 여기 :root 한 블록만 고치면 바뀜 */
+:root{
+  --bg:#FAF9F5; --surface:#FFFFFF; --rail:#F0EEE6;
+  --ink:#141413; --ink-2:#5E5D59; --ink-3:#87867F;
+  --line:#E8E6DC; --line-2:#F0EEE6; --dash:#CFCBBC;
+  --accent:#CC785C; --accent-bg:#F7E9E2; --accent-ink:#A9573C; --accent-hover:#BE6B50;
+  --wait:#B9791A; --wait-bg:#FBF3E2; --ok:#5E8C61; --ok-bg:#E8F0E8; --bad:#B5483A; --bad-bg:#FAECE9;
+  --role-w:#3D3D3A; --role-r:#87867F; --role-s:#D3D0C3;
+  --serif:"Noto Serif KR","Tiempos Headline",Georgia,"Times New Roman",serif;
+  --sans:"Pretendard Variable",Pretendard,"Malgun Gothic",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden}
+body{font:14px/1.55 var(--sans);color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased}
+button,textarea,input{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer}
+a{color:inherit;text-decoration:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
+.num{font-feature-settings:"tnum"}
+/* 행 높이를 화면 높이로 고정: 길어진 상세 패널이 행을 키워 화면을 위로 밀지 않게 (패널은 안에서 스크롤) */
+.app{display:grid;grid-template-columns:72px minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:100vh;overflow:hidden}
+
+/* 왼쪽 네비게이션 */
+.rail{background:var(--rail);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:16px 0;gap:4px}
+.logo{width:36px;height:36px;display:grid;place-items:center;font-family:var(--serif);font-weight:600;font-size:22px;color:var(--accent);margin-bottom:18px}
+.ri{width:56px;padding:8px 0 6px;border-radius:10px;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--ink-3);font-size:11px;position:relative}
+.ri svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.ri:hover{color:var(--ink)} .ri.on{background:#E6E3D8;color:var(--ink)}
+.ri .badge{position:absolute;top:3px;right:8px;min-width:16px;height:16px;border-radius:8px;background:var(--accent);color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center;padding:0 4px}
+.ri .badge[hidden]{display:none}
+/* 결정 대기 개수 (/v2/nav.js가 모든 화면에서 채움. 화면별 .badge 스타일과 겹치지 않게 다른 이름) */
+.ri .nav-count{position:absolute;top:3px;right:8px;min-width:16px;height:16px;border-radius:8px;background:var(--accent);color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center;padding:0 4px;line-height:1}
+.ri .nav-count[hidden]{display:none}
+.rail-sep{width:28px;height:1px;background:var(--line);margin:8px 0}
+
+/* 상태 점 */
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none;background:var(--ink-3)}
+.dot.run{background:var(--accent);animation:blink 1.4s ease-in-out infinite}
+.dot.wait{background:var(--wait)} .dot.ok{background:var(--ok)} .dot.bad{background:var(--bad)} .dot.idle{background:var(--dash)}
+@keyframes blink{50%{opacity:.35}}
+
+/* 팝업(iframe) 안에 띄운 화면은 왼쪽 메뉴를 숨김 */
+.embedded .rail{display:none}
+.embedded .app{grid-template-columns:minmax(0,1fr)}
+
+@media (max-width:720px){.app{grid-template-columns:56px minmax(0,1fr)}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

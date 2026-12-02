@@ -2,24 +2,22 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>발신함</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Ops 발신함</title>
 <link rel="icon" href="data:,">
+<script>if(window.parent!==window)document.documentElement.classList.add("embedded")</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="/v2/base.css">
+<link rel="stylesheet" href="/v2/forms.css">
 <style>
-:root{
-  --bg:#0f1318;--panel:#171c23;--panel2:#1d232c;--line:#2a313c;--text:#e6e9ee;--muted:#8b95a5;
-  --accent:#5aa9ff;--ok:#3ecf8e;--warn:#f5b84a;--bad:#ef6b6b;
-}
-@media (prefers-color-scheme:light){:root{--bg:#f4f6f9;--panel:#fff;--panel2:#f0f3f7;--line:#d9dee6;--text:#1b2230;--muted:#667085;--accent:#1f6fd1;--ok:#14935b;--warn:#b7791f;--bad:#d03b3b;}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 -apple-system,"Segoe UI","Malgun Gothic",sans-serif}
-button,input,textarea,select{font:inherit;color:inherit}
-header{display:flex;align-items:center;gap:20px;padding:14px 24px;border-bottom:1px solid var(--line);background:var(--panel)}
-header b{font-size:16px;letter-spacing:.2px}header .sp{flex:1}
-header a{color:var(--muted);text-decoration:none;font-size:14px}header a:hover{color:var(--text)}
-header select{width:auto;padding:4px 8px;font-size:13px}
-main{max-width:720px;margin:0 auto;padding:32px 20px 80px}
-h1{font-size:22px;margin:0 0 4px}.lead{color:var(--muted);margin:0 0 20px}
+.main.pg{display:block;overflow:auto}
+.pgbar{display:flex;align-items:center;gap:12px;padding:20px 28px 12px}
+.pgbar h1{margin:0;font-family:var(--serif);font-size:22px;font-weight:500;letter-spacing:-.02em}
+.pgbar .sp{flex:1} .pgbar select{width:auto;max-width:420px;padding:4px 8px;font-size:13px} .pgbar a{color:var(--ink-3);font-size:13px} .pgbar a:hover{color:var(--ink)}
+.pgbody{padding:0 28px 80px;display:grid;gap:14px;align-items:start;}
+@media (max-width:900px){.pgbody{grid-template-columns:1fr}.pgbar,.pgbody{padding-left:16px;padding-right:16px}}
 .linkrow{display:flex;gap:8px;margin-bottom:6px}.linkrow input{flex:1;min-width:0}.linkrow .go{white-space:nowrap}
 .drop{border:2px dashed var(--line);border-radius:14px;padding:44px 20px;text-align:center;color:var(--muted);cursor:pointer;background:var(--panel);transition:border-color .12s,background .12s}
 .drop:hover,.drop:focus-visible,.drop.over{border-color:var(--accent);outline:0;color:var(--text)}
@@ -30,17 +28,13 @@ h1{font-size:22px;margin:0 0 4px}.lead{color:var(--muted);margin:0 0 20px}
 details{margin-top:14px}summary{cursor:pointer;color:var(--muted)}summary:hover{color:var(--text)}
 .hint{margin:6px 0 14px}.linkbtn{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;text-decoration:underline;font-size:13px}
 .small-drop{padding:16px 14px;font-size:13px;border-radius:10px}
-input,textarea,select{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
-textarea{resize:vertical;min-height:72px}input:focus,textarea:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px}
 button.go{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:10px 22px;font-weight:600;cursor:pointer;font-size:15px}
 button.go:disabled{opacity:.45;cursor:default}
 button.quiet{background:none;border:1px solid var(--line);border-radius:8px;padding:10px 18px;cursor:pointer;color:var(--muted)}
 button.quiet:hover{color:var(--text)}
 .actions{display:flex;gap:10px;align-items:center;margin-top:16px}.actions .sp{flex:1}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px;margin-top:20px}
 .card h2{font-size:13px;margin:0 0 6px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);font-weight:600}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media (max-width:560px){.two{grid-template-columns:1fr}}
-label{display:block;font-size:12px;color:var(--muted);margin:12px 0 4px}
 .q{border-top:1px solid var(--line);padding-top:12px;margin-top:14px}.q:first-of-type{border-top:0;padding-top:0;margin-top:0}
 .q .meta{display:grid;grid-template-columns:110px 150px 1fr;gap:10px;align-items:end;margin-top:6px}
 .q .meta .del{justify-self:end;background:none;border:0;color:var(--muted);cursor:pointer}
@@ -48,7 +42,6 @@ label{display:block;font-size:12px;color:var(--muted);margin:12px 0 4px}
 @media (max-width:560px){.q .meta{grid-template-columns:1fr 1fr}}
 .warns{margin:0 0 4px;padding:10px 14px 10px 30px;border:1px solid var(--warn);border-radius:10px;font-size:13px}
 .note{border:1px solid var(--warn);border-radius:10px;padding:12px 16px;margin-bottom:18px}.note a{color:var(--accent)}
-.muted{color:var(--muted)}.err{color:var(--bad)}.small{font-size:13px}
 .done{text-align:center;padding:34px 20px}.done .tick{font-size:34px;color:var(--ok)}
 .done a.go{display:inline-block;text-decoration:none;margin-top:10px}
 .prog{text-align:left;margin:14px auto 0;max-width:460px;line-height:1.7}
@@ -57,18 +50,23 @@ label{display:block;font-size:12px;color:var(--muted);margin:12px 0 4px}
 .res .tag{font-size:12px;color:var(--muted)}.res .over{color:var(--bad)}
 .res pre{white-space:pre-wrap;font:inherit;line-height:1.7;margin:8px 0;max-height:320px;overflow:auto}
 .res .rb{display:flex;gap:8px;flex-wrap:wrap}
+.sendwrap{grid-column:1/-1;max-width:720px;width:100%;margin:0 auto}
+.sendwrap h1{font-size:22px;margin:0 0 4px;font-family:var(--serif);font-weight:500}
+.sendwrap .lead{color:var(--ink-3);margin:0 0 20px}
+.sendwrap .card{margin-top:20px}
+.sendwrap .res{display:block;gap:0;padding:0;border-bottom:0}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
-<header>
-  <b>발신함</b><span class="sp"></span>
-  <a href="/office" id="inbox">수신함</a>
-  <a href="/resources" target="_blank" id="mine">내 자료</a>
-  <select id="mode" title="시험은 무료 가짜 LLM, 실제는 게이트웨이를 쓰며 비용이 듭니다"><option value="fake">시험 (무료)</option><option value="hchat">실제 (비용)</option></select>
-</header>
-<main>
-  <div id="notice" class="note" hidden></div>
+<div class="app">
+  <nav class="rail" id="rail" aria-label="주 메뉴"></nav>
+  <script src="/v2/nav.js"></script>
+
+  <section class="main pg">
+    <div class="pgbar"><h1>발신함</h1><span class="sp"></span><a href="/v2/decisions" id="inbox">결정</a><a href="/v2/resources" target="_blank" id="mine">내 자료</a><select id="mode" title="시험은 무료 가짜 LLM, 실제는 게이트웨이를 쓰며 비용이 듭니다"><option value="fake">시험 (무료)</option><option value="hchat">실제 (비용)</option></select></div>
+    <div class="pgbody">
+<div class="sendwrap"><div id="notice" class="note" hidden></div>
 
   <section id="s-in">
     <h1>새 지원</h1>
@@ -112,9 +110,11 @@ label{display:block;font-size:12px;color:var(--muted);margin:12px 0 4px}
       <p class="lead" id="dtext"></p>
       <div id="prog" class="prog small"></div>
       <div id="res" class="res"></div>
-      <a class="go" id="open" href="/projects">결과 보기</a><div style="margin-top:14px"><button class="quiet" id="more" type="button">또 보내기</button></div></div>
+      <a class="go" id="open" href="/v2/projects">결과 보기</a><div style="margin-top:14px"><button class="quiet" id="more" type="button">또 보내기</button></div></div>
+  </section></div>
+    </div>
   </section>
-</main>
+</div>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -156,8 +156,8 @@ async function refreshState() {
     const n = $('#notice');
     n.hidden = ready;
     if (!ready) n.innerHTML = s.materials.unverified
-      ? `검수 전 자료만 있습니다. <a href="/resources" target="_blank">내 자료</a>에서 글자를 확인하고 <b>검수 완료</b>를 눌러 주세요.`
-      : `내 자료가 없습니다. 먼저 <a href="/resources" target="_blank">내 자료</a>에 이력서·경험을 올려 주세요. (한 번만 하면 이후 모든 지원에 쓰입니다)`;
+      ? `검수 전 자료만 있습니다. <a href="/v2/resources" target="_blank">내 자료</a>에서 글자를 확인하고 <b>검수 완료</b>를 눌러 주세요.`
+      : `내 자료가 없습니다. 먼저 <a href="/v2/resources" target="_blank">내 자료</a>에 이력서·경험을 올려 주세요. (한 번만 하면 이후 모든 지원에 쓰입니다)`;
     syncSend();
   } catch (e) { $('#notice').hidden = false; $('#notice').textContent = '서버에 연결하지 못했습니다: ' + e.message; }
 }
@@ -267,7 +267,7 @@ $('#send').onclick = async () => {
     $('#s-confirm').hidden = true; $('#s-done').hidden = false;
     $('#dtitle').textContent = '보냈습니다';
     $('#dtext').textContent = `${out.title} · 문항 ${items().length}개를 쓰는 중입니다. 닫아도 계속됩니다.`;
-    $('#open').href = '/projects#' + encodeURIComponent(out.project_id);
+    $('#open').href = '/v2/projects#' + encodeURIComponent(out.project_id);
     watch(out.project_id);
   } catch (e) { $('#smsg').textContent = '보내지 못했습니다: ' + e.message; }
   finally { busy = false; syncSend(); }

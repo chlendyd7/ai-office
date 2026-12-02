@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import html
 import io
+import time
 import json
 import logging
 import re
@@ -49,19 +50,28 @@ class Dart:
             raise DartError("DART 인증키가 없습니다 (backend/.env 에 DART_API_KEY 를 넣어 주세요)")
         self._key = key.strip()
         self._client = client or httpx.Client(timeout=30)
+        self.calls: list[dict] = []  # what was asked and what came back, in order (never the key): the trace a person reads to see what DART was really asked
 
     def get(self, path: str, **params) -> httpx.Response:
         if "://" in path or path.startswith(("/", ".")) or ".." in path or not re.fullmatch(r"[A-Za-z]+\.(json|xml)", path):
             raise DartError("허용되지 않은 DART 주소입니다")
         r = None
+        call = {"path": path, "params": {k: str(v) for k, v in params.items()}, "http": None, "bytes": 0, "ms": 0, "result": ""}
+        self.calls.append(call)
+        t0 = time.perf_counter()
         try:
             r = self._client.get(BASE + path, params={"crtfc_key": self._key, **params})
         except httpx.HTTPError:
             pass  # raised below, outside this block: the original error carries the address (and so the key) and must not stay attached as its context
+        call["ms"] = int((time.perf_counter() - t0) * 1000)
         if r is None:
+            call["result"] = "연결 실패"
             raise DartError("DART에 연결하지 못했습니다")
+        call.update(http=r.status_code, bytes=len(r.content))
         if r.status_code != 200:
+            call["result"] = f"오류 (HTTP {r.status_code})"
             raise DartError(f"DART가 오류를 돌려줬습니다 (HTTP {r.status_code})")
+        call["result"] = "받음"
         return r
 
     def json(self, path: str, **params) -> dict | None:
@@ -72,10 +82,15 @@ class Dart:
         except ValueError:
             raise DartError("DART의 응답을 읽지 못했습니다") from None
         code = str(j.get("status", ""))
+        call = self.calls[-1]
         if code == "000":
+            n = len(j["list"]) if isinstance(j.get("list"), list) else None
+            call["result"] = f"있음 ({n}건)" if n is not None else "있음"
             return j
         if code == "013":
+            call["result"] = "데이터 없음 (013)"
             return None
+        call["result"] = f"오류 {code}: {STATUS_TEXT.get(code, '')}".strip(": ")
         raise DartError(f"DART: {STATUS_TEXT.get(code, '오류 코드 ' + code)}")
 
 
@@ -294,7 +309,9 @@ def save_report(folder: Path, meta: dict, text: str) -> str:
 def analyze(name: str, *, dart: Dart, cache_path: Path, today: date, corp_code: str = "") -> dict:
     """-> {"status": "found" | "ambiguous" | "none", "candidates": [...], "text": ..., "meta": {...}}. text/meta only when found.
     `corp_code` is a person's choice among the candidates (it must be a company on DART's list)."""
+    start = len(dart.calls)
     corps = load_corps(dart, cache_path, today)
+    listed_from = "DART에서 내려받음" if any(c["path"] == "corpCode.xml" for c in dart.calls[start:]) else "저장해 둔 목록 사용 (1주일마다 새로 받음)"
     if corp_code:
         chosen = next((c for c in corps if c[0] == corp_code), None)
         if not chosen:
@@ -302,8 +319,11 @@ def analyze(name: str, *, dart: Dart, cache_path: Path, today: date, corp_code: 
         res = {"status": "found", "candidates": [candidate(chosen)]}
     else:
         res = resolve(name, corps)
+    trace = {"kind": "dart", "query": name, "chosen_by": "사람이 후보 중에서 고름" if corp_code else "이름이 정확히 하나와 일치", "corps": {"count": len(corps), "source": listed_from},
+             "status": res["status"], "candidates": res["candidates"][:10], "calls": []}
     if res["status"] != "found":
-        return {**res, "text": "", "meta": {}}
+        trace["calls"] = list(dart.calls[start:])
+        return {**res, "text": "", "meta": {}, "trace": trace}
     cand = res["candidates"][0]
     facts = fetch_facts(dart, cand["corp_code"], today)
     try:  # the description of the business is a help: the facts above stand without it
@@ -312,8 +332,10 @@ def analyze(name: str, *, dart: Dart, cache_path: Path, today: date, corp_code: 
         business = None
     sections = {"company": True, "disclosures": bool((facts["disclosures"] or {}).get("list")), "employees": bool(facts["employees"]), "financials": bool(facts["financials"]),
                 "business": bool(business)}
-    return {**res, "text": render(facts, today), "meta": {"corp_code": cand["corp_code"], "corp_name": facts["company"].get("corp_name", ""), "queried": today.isoformat(),
-                                                           "sections": sections, "business": business}}
+    trace = {**trace, "calls": list(dart.calls[start:]), "sections": sections, "chosen": cand}
+    return {**res, "text": render(facts, today), "trace": trace,
+            "meta": {"corp_code": cand["corp_code"], "corp_name": facts["company"].get("corp_name", ""), "queried": today.isoformat(), "sections": sections, "business": business,
+                     "trace": trace}}
 
 
 def file_text(out: dict) -> str:

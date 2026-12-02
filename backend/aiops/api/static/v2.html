@@ -1,0 +1,750 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Ops 현황</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="/v2/base.css">
+<style>
+/* 캔버스 */
+.main{position:relative;display:flex;min-width:0;min-height:0;height:100%}
+.view{flex:1;position:relative;overflow:hidden;min-width:0}
+.side{width:300px;flex:none;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.side-h{padding:20px 20px 12px}
+.side-h h1{margin:0;font-family:var(--serif);font-size:22px;font-weight:500;letter-spacing:-.02em}
+.side-h p{margin:4px 0 0;font-size:12.5px;color:var(--ink-3)}
+.side-b{flex:1;overflow:auto;padding:0 10px 20px}
+.mg{font-size:11px;font-weight:600;color:var(--ink-3);padding:14px 10px 4px}
+.mi{display:block;width:100%;text-align:left;padding:9px 10px;border-radius:10px}
+.mi:hover{background:var(--line-2)} .mi.on{background:var(--surface);box-shadow:0 0 0 1px var(--line)}
+.mi-t{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:600}
+.mi-t span,.mi-q{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mi-q{font-size:12.5px;color:var(--ink-2);margin:2px 0 0 16px}
+.mi-s{font-size:11.5px;color:var(--ink-3);margin:1px 0 0 16px}
+.vt{position:absolute;left:20px;top:18px;z-index:4;display:flex;align-items:center;gap:8px;max-width:calc(100% - 300px);font-size:13px;font-weight:600;color:var(--ink-2)}
+.vt span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 토큰 사용량: 이 프로젝트 합계 | 이번 달 합계 (매월 1일 0시에 처음부터) */
+.usage{position:absolute;right:20px;top:18px;z-index:4;display:flex;gap:10px;align-items:center;font-size:12.5px;color:var(--ink-3);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:5px 12px;cursor:default}
+.usage[hidden]{display:none}
+.usage b{font-weight:700;color:var(--ink)}
+.usage i{font-style:normal;color:var(--dash)}
+.lnk{display:block;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;font-weight:600;color:var(--accent-ink);background:var(--bg)}
+.lnk:hover{border-color:var(--accent)}
+/* 에이전트 응답(펼쳐 보기) · 평가 기준 */
+.call{border:1px solid var(--line);border-radius:10px;margin-bottom:8px;background:var(--surface)}
+.call>summary{cursor:pointer;padding:9px 12px;font-size:13px;list-style:none;display:flex;gap:8px;align-items:baseline}
+.call>summary::-webkit-details-marker{display:none}
+.call>summary::before{content:"▸";color:var(--ink-3);font-size:11px}
+.call[open]>summary::before{content:"▾"}
+.call[open]>summary{border-bottom:1px solid var(--line-2)}
+.call>summary b{font-weight:700} .call>summary .m{margin-left:auto;font-size:11.5px;color:var(--ink-3)}
+.call .cb{padding:10px 12px}
+.cap{font-size:12px;font-weight:600;color:var(--ink-3);margin:12px 0 6px} .cb>.cap:first-child{margin-top:0}
+.txt{white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.65;color:var(--ink-2);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;max-height:340px;overflow:auto;user-select:text}
+.crit{padding:7px 0;border-top:1px solid var(--line-2);font-size:13px}
+.crit:first-of-type{border-top:0}
+.crit .h{display:flex;gap:8px;align-items:baseline}
+.crit .h b{font-weight:700} .crit .h .w{color:var(--ink-3);font-size:11.5px} .crit .h .s{margin-left:auto;font-weight:700}
+.crit .f{color:var(--ink-2);margin-top:2px;line-height:1.55}
+.rb{padding:8px 0;border-top:1px solid var(--line-2);font-size:13px}
+.rb:first-of-type{border-top:0}
+.rb .h{display:flex;gap:8px;align-items:baseline}
+.rb .h b{font-weight:700} .rb .h .w{margin-left:auto;color:var(--ink-3);font-size:12px}
+.rb .d{color:var(--ink-3);margin-top:1px;line-height:1.5}
+.note-s{font-size:11.5px;color:var(--ink-3);margin-top:6px;line-height:1.5}
+.corner{position:absolute;right:20px;top:62px;z-index:4;font-size:11px;font-weight:600;color:var(--ink-3);border:1px solid var(--line);border-radius:6px;padding:1px 8px;background:var(--surface);display:flex;gap:6px;align-items:center}
+.corner.off{color:var(--bad);border-color:#E9C5BE}
+.zoom{position:absolute;left:24px;bottom:22px;z-index:4;display:flex;border:1px solid var(--line);border-radius:10px;background:var(--surface);overflow:hidden}
+.zoom button{width:34px;height:32px;font-size:16px;color:var(--ink-2)}
+.zoom button+button{border-left:1px solid var(--line)}
+.zoom button:hover{background:var(--bg)}
+.hint{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);font-size:12px;color:var(--ink-3);pointer-events:none;white-space:nowrap}
+.empty{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;color:var(--ink-3);font-size:14px;line-height:1.7;pointer-events:none;display:none}
+.empty b{display:block;font-family:var(--serif);font-weight:500;font-size:20px;color:var(--ink);margin-bottom:4px}
+.view.none .empty{display:block} .view.none .graph,.view.none .zoom,.view.none .hint{display:none}
+
+.graph{position:absolute;left:50%;top:50%;width:1060px;height:380px;transform-origin:50% 50%}
+.graph svg{width:100%;height:100%;overflow:visible;display:block}
+
+/* SVG 도형과 선 */
+.shape{fill:var(--surface);stroke:var(--ink);stroke-width:1.5;transition:stroke .12s,fill .12s}
+.node{cursor:pointer}
+.node:hover .shape{stroke-width:2}
+.node.idle .shape{stroke:var(--dash);stroke-dasharray:4 4;fill:var(--bg)}
+.node.idle .nm,.node.idle .st{opacity:.55}
+.node.run .shape{stroke:var(--accent);stroke-width:2.5;fill:var(--accent-bg)}
+.node.wait .shape{stroke:var(--wait);stroke-width:2.5;fill:var(--wait-bg)}
+.node.block .shape{stroke:var(--bad);stroke-width:2.5;fill:var(--bad-bg)}
+.node.sel .shape{stroke-width:3}
+.node.sel.done .shape,.node.sel.idle .shape{stroke:var(--ink)}
+.pulse{fill:none;stroke:var(--accent);stroke-width:2;opacity:0;transform-box:fill-box;transform-origin:center;animation:pulse 2s ease-out infinite}
+@keyframes pulse{0%{opacity:.55;transform:scale(1)}100%{opacity:0;transform:scale(1.28)}}
+/* 지금 일하는 에이전트: 뒤에서 코랄 빛이 숨 쉬듯 번짐 (흐림은 SVG 필터 #glow) */
+.halo{fill:var(--accent);opacity:.3;transform-box:fill-box;transform-origin:center;pointer-events:none;animation:breathe 2.6s ease-in-out infinite}
+@keyframes breathe{0%,100%{opacity:.2;transform:scale(1.02)}50%{opacity:.5;transform:scale(1.16)}}
+.nm{font-family:var(--serif);font-size:17px;font-weight:500;text-anchor:middle;fill:var(--ink);letter-spacing:-.01em}
+.nm.sm{font-size:12px;font-family:var(--sans);font-weight:600;fill:var(--ink-3)}
+.nm.a{font-size:14px}
+.big{font-family:var(--serif);font-size:28px;font-weight:500;text-anchor:middle;fill:var(--ink)}
+.st{font-size:12px;text-anchor:middle;fill:var(--ink-3);font-weight:500}
+.st .c-run{fill:var(--accent-ink);font-weight:700} .st .c-ok{fill:var(--ok);font-weight:700} .st .c-wait{fill:var(--wait);font-weight:700} .st .c-bad{fill:var(--bad);font-weight:700}
+.node.run .st{fill:var(--accent-ink);font-weight:600}
+.node.wait .st{fill:var(--wait);font-weight:600}
+.node.block .st{fill:var(--bad);font-weight:600}
+.e{fill:none;stroke-width:1.6}
+.e.idle{stroke:var(--dash);stroke-dasharray:3 6;stroke-linecap:round}
+.e.done{stroke:var(--ink)}
+.e.act{stroke:var(--accent);stroke-width:2;stroke-dasharray:6 6;animation:flow .9s linear infinite;filter:drop-shadow(0 0 3px var(--accent))}
+@keyframes flow{to{stroke-dashoffset:-24}}
+.travel{fill:var(--accent);filter:drop-shadow(0 0 5px var(--accent))}
+.elab{font-size:11.5px;fill:var(--ink-3);text-anchor:middle;font-weight:500}
+.rpill rect{fill:var(--bg);stroke:var(--line);stroke-width:1}
+.rpill text{font-size:12px;font-weight:600;fill:var(--ink-2);text-anchor:middle}
+.rpill.live rect{stroke:var(--accent);fill:var(--accent-bg)} .rpill.live text{fill:var(--accent-ink)}
+.elab.warnt{fill:var(--wait);font-weight:600}
+.box.warn{background:var(--wait-bg);border-color:#F1DDB4;color:#7A5410}
+.start{fill:var(--ink)}
+.dec{border:1px solid #F1DDB4;background:var(--wait-bg);border-radius:10px;padding:12px}
+.dec p{margin:0 0 8px;font-size:13px;line-height:1.6;color:#7A5410}
+.dec textarea{width:100%;min-height:72px;resize:vertical;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;background:var(--surface);color:var(--ink)}
+.dec .btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.dec .btns button{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px;padding:6px 12px;font-weight:600;font-size:13px;cursor:pointer}
+.dec .btns button:disabled{opacity:.5;cursor:default}
+.dec .btns .pri{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.dec .btns .bad{border-color:var(--bad);color:var(--bad)}
+.dec .err{margin-top:8px;font-size:12.5px;color:var(--bad)}
+
+/* 상세 패널(클릭 시에만) */
+.insp{width:380px;flex:none;background:var(--surface);border-left:1px solid var(--line);display:none;flex-direction:column;min-height:0}
+.insp.on{display:flex}
+.insp-h{display:flex;align-items:center;gap:12px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.insp-h svg{width:26px;height:26px;flex:none}
+.insp-h h3{margin:0;font-family:var(--serif);font-size:19px;font-weight:500;letter-spacing:-.02em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.x{margin-left:auto;width:28px;height:28px;border-radius:7px;color:var(--ink-3);font-size:16px;flex:none}
+.x:hover{background:var(--line-2)}
+.insp-b{flex:1;overflow:auto;padding:16px 18px 22px}
+.back{font-size:12.5px;font-weight:600;color:var(--ink-2);margin-bottom:14px}
+.back:hover{color:var(--ink)}
+.sec{margin-bottom:22px}
+.sec-l{font-size:12px;font-weight:600;color:var(--ink-3);margin-bottom:7px;display:flex;justify-content:space-between;align-items:center}
+.box{border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;color:var(--ink-2);line-height:1.6;background:var(--bg)}
+.rows{border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.row{display:flex;gap:12px;padding:9px 12px;font-size:13px;border-top:1px solid var(--line-2)}
+.row:first-child{border-top:0}
+.row span{color:var(--ink-3);width:84px;flex:none}
+.row b{font-weight:600;color:var(--ink);min-width:0;overflow-wrap:anywhere}
+.row b.bad{color:var(--bad)} .row b.ok{color:var(--ok)} .row b.wait{color:var(--wait)}
+.pts{margin:0;padding:0;list-style:none}
+.pts li{padding:5px 0 5px 14px;position:relative;font-size:12.5px;color:var(--ink-2)}
+.pts li::before{content:"";position:absolute;left:2px;top:13px;width:5px;height:5px;border-radius:50%;background:var(--accent)}
+.pts li.bad{color:var(--bad);font-weight:600}
+.sc-row{display:flex;align-items:center;gap:10px;font-size:13px;padding:5px 0}
+.sc-row span{width:84px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-row i{flex:1;height:5px;background:var(--line-2);border-radius:3px;position:relative;overflow:hidden}
+.sc-row i::before{content:"";position:absolute;left:0;top:0;bottom:0;width:var(--w);background:var(--accent);border-radius:3px}
+.sc-row b{width:32px;text-align:right;font-weight:600}
+.insp-f{padding:14px 18px;border-top:1px solid var(--line)}
+.btn{display:block;text-align:center;line-height:40px;height:40px;width:100%;border-radius:10px;font-size:14px;font-weight:600;background:var(--accent);color:#fff}
+.btn:hover{background:var(--accent-hover)}
+.note{font-size:12px;color:var(--ink-3);margin-top:8px;text-align:center}
+.legend{display:flex;gap:10px;font-size:11.5px;color:var(--ink-3);font-weight:500}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+.round{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.round.cur{border-color:var(--accent)}
+.round-h{display:flex;align-items:baseline;gap:8px;font-size:13px;margin-bottom:8px}
+.round-h b{font-weight:700}
+.round-h .t{color:var(--ink-3);font-size:12px}
+.round-h .sc{margin-left:auto;font-weight:700}
+.round-h .sc.pass{color:var(--ok)} .round-h .sc.live{color:var(--accent-ink)}
+.chg{font-size:11.5px;font-weight:600;color:var(--ok);margin-left:6px} .chg.neg{color:var(--bad)}
+.gantt{display:flex;height:14px;gap:2px;border-radius:5px;overflow:hidden;background:var(--line-2)}
+.gantt span{display:block;border-radius:3px;min-width:3px}
+.gantt .w{background:var(--role-w)} .gantt .r{background:var(--role-r)} .gantt .s{background:var(--role-s)} .gantt .a{background:#C9B8A6}
+.gantt .lv{background:repeating-linear-gradient(45deg,var(--accent) 0 5px,#E0987F 5px 10px);background-size:14px 14px;animation:slide 1s linear infinite}
+@keyframes slide{to{background-position:14px 0}}
+.round-m{font-size:11.5px;color:var(--ink-3);margin:6px 0 0}
+
+/* 응답 원본(JSON): 상세 맨 아래에 접어 둠 */
+.raw summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--ink-3);padding:4px 0;list-style:none}
+.raw summary::-webkit-details-marker{display:none}
+.raw summary::before{content:"▸ ";display:inline-block;width:14px}
+.raw[open] summary::before{content:"▾ "}
+.raw summary:hover{color:var(--ink)}
+.mat .tr{margin:6px 0} .mat details.raw{margin:6px 0}
+.mat pre{margin:6px 0 8px;padding:10px 12px;max-height:340px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:10px;font:12px/1.65 ui-monospace,Consolas,"D2Coding",monospace;color:var(--ink-2);user-select:text;white-space:pre-wrap;word-break:break-word}
+.mat ul{margin:4px 0 8px;padding-left:18px} .mat li{margin:2px 0;font-size:12.5px;word-break:break-all} .mat li .no{color:var(--ink-3)} .mat a{color:var(--accent-ink);text-decoration:underline}
+.raw pre{margin:6px 0 8px;padding:10px 12px;max-height:300px;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:10px;font:11.5px/1.55 ui-monospace,Consolas,"D2Coding",monospace;color:var(--ink-2);user-select:text;white-space:pre}
+.raw .cp{font-size:12px;font-weight:600;color:var(--ink-2);border:1px solid var(--line);border-radius:8px;padding:3px 10px;background:var(--surface)}
+.raw .cp:hover{background:var(--bg)}
+.raw .when{font-size:11.5px;color:var(--ink-3);margin-left:8px}
+.stamp{position:absolute;left:140px;bottom:30px;z-index:3;font-size:11.5px;color:var(--ink-3);pointer-events:none}
+.stamp.stale{color:var(--bad);font-weight:600}
+.view.none .stamp{left:24px}
+
+@media (max-width:1100px){.insp{position:absolute;right:0;top:0;bottom:0;z-index:6;box-shadow:-10px 0 28px rgba(20,20,19,.08)}}
+@media (max-width:900px){.side{width:210px}}
+@media (max-width:720px){.hint{display:none}}
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="rail" id="rail" aria-label="주 메뉴"></nav>
+  <script src="/v2/trace.js"></script>
+  <script src="/v2/nav.js"></script>
+
+  <section class="main">
+    <aside class="side" aria-label="루프 목록">
+      <div class="side-h"><h1>현황</h1><p id="sum"></p></div>
+      <div class="side-b" id="menu"></div>
+    </aside>
+    <div class="view none" id="view">
+      <div class="vt"><i class="dot idle" id="pickd"></i><span id="pickt">루프</span></div>
+      <div class="usage num" id="usage" hidden></div>
+      <span class="corner" id="corner" hidden></span>
+      <div class="empty"><b>진행 중인 루프가 없습니다</b>Ops나 프로젝트에서 초안 작성을 시작하면<br>여기에 나타납니다.</div>
+      <div class="graph" id="graph"><svg id="svg" viewBox="0 0 1060 380" role="group" aria-label="작성 리뷰 루프 그래프"></svg></div>
+      <div class="zoom"><button type="button" id="zout" aria-label="축소">−</button><button type="button" id="zfit" aria-label="화면에 맞춤">⤢</button><button type="button" id="zin" aria-label="확대">+</button></div>
+      <div class="hint">도형을 누르면 상세 · 빈 곳을 누르면 루프 전체</div>
+      <span class="stamp num" id="stamp" hidden></span>
+    </div>
+
+    <aside class="insp" id="insp" aria-label="상세">
+      <div class="insp-h"><span id="i-ico"></span><h3 id="i-title"></h3><button class="x" type="button" id="i-x" aria-label="닫기">✕</button></div>
+      <div class="insp-b" id="i-body"></div>
+      <div class="insp-f"><a class="btn" id="ops-link" href="/v2/history">Ops에서 전문 보기 ↗</a><div class="note">응답은 위 "응답"에서 펼쳐 보고, 프롬프트 전문은 Ops에서 봅니다</div></div>
+    </aside>
+  </section>
+</div>
+
+<script>
+const NS="http://www.w3.org/2000/svg";
+const POLL_MS=3000;
+/* 도형: 둥근 사각(작성·리뷰) · 원(채점) · 마름모(판정) · 알약(사람) · 육각형(사용자가 루프에 추가한 에이전트).
+   왼쪽 → 오른쪽 순서는 서버가 준 `order`(그 실행의 루프 설정)대로 정하고, 위치는 여기서 계산 */
+const BASE={
+  w:{shape:"rect",   name:"작성자",     desc:"자료에 있는 사실만으로 초안을 씁니다."},
+  r:{shape:"rect",   name:"리뷰어",     desc:"루브릭에 따라 고칠 점을 지적합니다."},
+  c:{shape:"circle", name:"채점",       desc:"항목별 점수를 매기고, 코드가 수치·글자 수를 검사합니다."},
+  g:{shape:"diamond",name:"판정",       desc:"통과 점수·라운드 상한·예산을 확인해 멈출지 정합니다."},
+  h:{shape:"pill",   name:"사람의 결정", desc:"승인 · 수정 요청 · 반려. AI는 확정하지 못합니다."}
+};
+const AGENT_DESC="글을 읽고 고칠 점을 메모로 적어 작성자에게 넘깁니다. 글이나 점수는 바꾸지 못합니다.";
+const AGENT_DESC_REVIEW="글과 리뷰어의 지적(코드가 찾은 것 포함)을 읽고, 지적마다 어떻게 고칠지 메모로 적어 작성자에게 넘깁니다. 글이나 점수는 바꾸지 못합니다.";
+const DEFAULT_ORDER=["w","r","c","g","h"].map(id=>({id}));
+const HALF={rect:[75,36],circle:[44,44],diamond:[62,50],pill:[78,36],hex:[80,36]};
+const GAP=62, X0=76, Y=150, H=380;
+const AGENT={writer:"작성자",reviewer:"리뷰어"};
+const DOING={write:"초안을 쓰는 중",review:"리뷰하는 중",critic:"의견을 쓰는 중"};
+const orderOf=v=>v.order||DEFAULT_ORDER;
+function defOf(v,id){
+  if(BASE[id]) return BASE[id];
+  const o=orderOf(v).find(x=>x.id===id);
+  return {shape:"hex",name:o&&o.name||id,desc:o&&o.reads_review?AGENT_DESC_REVIEW:AGENT_DESC,agent:true,reads:!!(o&&o.reads_review)};
+}
+/* 순서대로 이어 붙여 각 도형의 중심·좌우 끝을 계산. W = 그래프 전체 너비 */
+const PREP_SHIFT=200;   // 루프 앞에 공시·웹 검색 노드가 들어갈 자리
+const PREP_NODES=[{key:"company",name:"공시",dy:-64},{key:"brief",name:"웹 검색",dy:64}];
+const hasPrep=v=>!!(v.project_id&&v.kind!=="prep");
+let prepHave={};   // 프로젝트 -> {company,brief,research: 저장된 자료가 있는가, at}
+async function loadPrepHave(pid){
+  const old=prepHave[pid]; prepHave[pid]={...(old||{}),at:Date.now()};
+  try{ const r=await fetch("/api/v2/projects/"+encodeURIComponent(pid)+"/material",{cache:"no-store"}); if(r.ok){ prepHave[pid]={...(await r.json()),at:Date.now()}; if(cur&&cur.project_id===pid) renderGraph(); } }catch(e){}
+}
+function layoutOf(v){
+  let x=X0+(hasPrep(v)?PREP_SHIFT:0); const pos={};
+  for(const o of orderOf(v)){const d=defOf(v,o.id), hw=HALF[d.shape][0]; pos[o.id]={cx:x+hw,cy:Y,shape:d.shape,left:x,right:x+2*hw}; x+=2*hw+GAP}
+  return {pos,W:x-GAP+56};
+}
+let graphW=1060;
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt=s=>String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");
+const usd=v=>"$"+Number(v).toFixed(2);
+const sc=v=>Number(v).toFixed(1);
+const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+let autoFollow=true;  // a start-all that is only preparing is followed into its first loop, until the person picks something from the list
+let loops=[], cur=null, panel=null /* null | "loop" | node id */, scale=1, userZoom=false, wantId=null;
+
+function dotOf(v){
+  if(v.status==="running") return "run";
+  if(v.status==="awaiting_approval") return v.blocked?"bad":"wait";
+  return {approved:"ok",done:"ok",rejected:"idle",failed:"bad"}[v.status]||"idle";
+}
+function nameOf(v){return v.title||v.workflow}
+function labelOf(v){return nameOf(v)+(v.question?" · "+v.question:"")}
+
+/* ---- 도형 ---- */
+function shapeEl(kind,cx,cy,cls){
+  const [hw,hh]=HALF[kind];
+  if(kind==="rect")   return `<rect class="${cls}" x="${cx-hw}" y="${cy-hh}" width="${hw*2}" height="${hh*2}" rx="14"/>`;
+  if(kind==="pill")   return `<rect class="${cls}" x="${cx-hw}" y="${cy-hh}" width="${hw*2}" height="${hh*2}" rx="${hh}"/>`;
+  if(kind==="circle") return `<circle class="${cls}" cx="${cx}" cy="${cy}" r="${hw}"/>`;
+  if(kind==="hex")    return `<polygon class="${cls}" points="${cx-hw},${cy} ${cx-hw+16},${cy-hh} ${cx+hw-16},${cy-hh} ${cx+hw},${cy} ${cx+hw-16},${cy+hh} ${cx-hw+16},${cy+hh}"/>`;
+  return `<polygon class="${cls}" points="${cx},${cy-hh} ${cx+hw},${cy} ${cx},${cy+hh} ${cx-hw},${cy}"/>`;
+}
+function statusText(state,label,t){
+  const mark={done:'<tspan class="c-ok">✓ </tspan>',run:'<tspan class="c-run">● </tspan>',wait:'<tspan class="c-wait">● </tspan>',block:'<tspan class="c-bad">● </tspan>',idle:""}[state];
+  return `${mark}${esc(label)}${t!=null?` <tspan class="num elapsed" data-t="${t}">${fmt(t)}</tspan>`:""}`;
+}
+const short=(s,n)=>String(s).length>n?String(s).slice(0,n-1)+"…":String(s);
+function nodeMarkup(id,v,pos){
+  const nd=defOf(v,id), n=v.nodes[id], {cx,cy,shape}=pos[id], [,hh]=HALF[shape];
+  const score=(id==="c"&&n.state==="done"&&/점$/.test(n.label))?n.label.replace("점",""):null;
+  const inner=shape==="circle"
+    ? (score?`<text class="nm sm" x="${cx}" y="${cy-12}">채점</text><text class="big num" x="${cx}" y="${cy+16}">${score}</text>`:`<text class="nm" x="${cx}" y="${cy+6}">채점</text>`)
+    : `<text class="nm${nd.agent?" a":""}" x="${cx}" y="${cy+6}">${esc(nd.agent?short(nd.name,9):(id==="r"&&(v.reviewers||[]).length?nd.name+" ×"+v.reviewers.length:nd.name))}</text>`;
+  const label=score?(Number(score)>=v.pass_score?"통과 점수 이상":"통과 미달"):n.label;
+  return `<g class="node ${n.state}${panel===id?" sel":""}" data-id="${id}" tabindex="0" role="button" aria-label="${esc(nd.name)} ${esc(n.label)}">
+    ${n.state==="run"?shapeEl(shape,cx,cy,"halo").replace("/>",' filter="url(#glow)"/>')+shapeEl(shape,cx,cy,"pulse"):""}${shapeEl(shape,cx,cy,"shape")}${inner}
+    <text class="st" x="${cx}" y="${cy-hh-14}">${statusText(score?"done":n.state,label,n.elapsed_s)}</text></g>`;
+}
+/* ---- 전체 시작의 단계 (공시 → 브리프 → 문항 분석 → 매칭 → 작성 → 점검): 루프가 시작되기 전에도 현황이 비지 않게 ---- */
+function renderPrep(v){
+  const svg=$("#svg"), ids=orderOf(v).map(o=>o.id), {pos,W}=layoutOf(v), s=id=>v.nodes[id].state;
+  graphW=W; $("#graph").style.width=W+"px"; svg.setAttribute("viewBox",`0 0 ${W} ${H}`);
+  const reached=i=>{const x=v.steps[i]; return x.state==="done"||x.outcome==="skipped"||x.state==="block"};
+  const cls=(i,j)=>(reached(i)&&v.steps[j].state==="run")?"act":(reached(i)&&(reached(j)||v.steps[j].state==="run"))?"done":"idle";
+  const edges=[{c:v.steps[0].state==="idle"&&v.steps[0].outcome!=="skipped"?"idle":"done",d:`M44 ${Y}H${pos[ids[0]].left}`}];
+  for(let i=0;i<ids.length-1;i++) edges.push({c:cls(i,i+1),d:`M${pos[ids[i]].right} ${Y}H${pos[ids[i+1]].left}`});
+  const defs=`<defs><filter id="glow" x="-60%" y="-90%" width="220%" height="280%"><feGaussianBlur stdDeviation="13"/></filter><marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1.2L9 5 1 8.8z" fill="context-stroke"/></marker></defs>`;
+  const edgeSvg=edges.map(e=>`<path class="e ${e.c}" d="${e.d}" marker-end="url(#ah)"/>`+(e.c==="act"&&!reduce?`<circle class="travel" r="4.5"><animateMotion dur="1.4s" repeatCount="indefinite" path="${e.d}"/></circle>`:"")).join("");
+  const start=`<circle class="start" cx="34" cy="${Y}" r="5"/><text class="elab" x="34" y="${Y-18}">시작</text>`;
+  const done=v.steps.filter(x=>x.state==="done"||x.outcome==="skipped").length;
+  const line=v.status==="running"?`전체 시작 · ${done}/${v.steps.length} 단계 · ${v.step_now||"준비 중"}${v.step_note?" · "+v.step_note:""}`:(STATUS_TXT[v.status]||v.status);
+  const note=`<text class="elab" x="${W/2}" y="${Y+120}">${esc(line)}</text><text class="elab" x="${W/2}" y="${Y+144}">문항마다 쓰는 루프(작성자 · 리뷰어)는 작성 단계에서 목록에 따로 나타납니다</text>`;
+  svg.innerHTML=defs+edgeSvg+start+note+ids.map(id=>nodeMarkup(id,v,pos)).join("");
+}
+/* DART와 웹 검색이 가져온 것과, 어떻게 찾았는지: 프로젝트에 저장된 자료를 읽어 오므로 실행이 끝난 뒤에도 볼 수 있음 */
+const MATERIAL={company:"공시",brief:"웹 검색",research:"웹 조사 글"};
+let mat={};   // 캐시 이름 -> 불러온 결과 (전체 시작 단계는 단계 상태가 바뀌면 다시 불러옴, 프로젝트 자료는 열 때마다)
+async function loadMaterial(k,url){
+  mat[k]={loading:true};
+  try{ const r=await fetch(url,{cache:"no-store"}); mat[k]=r.ok?{got:await r.json()}:{err:true}; }catch(e){ mat[k]={err:true}; }
+  if(panel&&cur&&!panelHasSelection()) openPanel(panel);
+}
+function materialBlock(k,url,key,running){
+  const m=mat[k], title=`<div class="sec-l">${key==="company"?"공시(DART)에서 가져온 내용":key==="brief"?"웹 검색 — 찾아서 작성자에게 가기까지":"웹 조사 글 (따로 실행한 조사)"}</div>`;
+  if(!m){ loadMaterial(k,url); return `<div class="sec mat">${title}<div class="box">불러오는 중…</div></div>`; }
+  if(m.loading) return `<div class="sec mat">${title}<div class="box">불러오는 중…</div></div>`;
+  if(m.err) return `<div class="sec mat">${title}<div class="box warn">불러오지 못했습니다. 잠시 뒤 다시 열어 보세요.</div></div>`;
+  const g=m.got;
+  if(key==="brief"&&g.state==="done") return `<div class="sec mat">${title}${rowsHtml([["만든 때",esc((g.created_at||"").replace("T"," ").slice(0,16))],["회사 · 직무",esc(g.company)+(g.role?" · "+esc(g.role):"")],["고른 것",g.items.length+"개 (인용 확인됨)"]])}${AiopsTrace.brief(g)}<div class="tr-h" style="margin-top:10px;font-size:12.5px;font-weight:700">작성자에게 실제로 전달되는 글 (고른 인용만)</div><pre>${esc(g.resource_text||"")}</pre>${promptMapBlock()}</div>`;
+  if(g.state==="none") return `<div class="sec mat">${title}<div class="box">${running?"가져오는 중입니다.":"저장된 내용이 없습니다. 프로젝트 화면에서 "+(key==="company"?"기업 공시":key==="brief"?"웹 검색(전체 시작의 기업 분석)":"회사 조사")+"를 실행하면 여기서 볼 수 있습니다."}</div></div>`;
+  const rows=[["이름",esc(g.name)],["검수",g.review_status==="verified"?"검수 완료":"검수 전 (사람이 읽고 확인하기 전)"],["저장한 때",esc((g.created_at||"").replace("T"," ").slice(0,16))]];
+  let trace="", extra="";
+  if(key==="company"){
+    rows.push(["회사",esc(g.meta.corp_name||"—")+(g.meta.corp_code?` · 고유번호 ${esc(g.meta.corp_code)}`:"")]);
+    if(g.meta.queried) rows.push(["조회 기준일",esc(g.meta.queried)]);
+    trace=AiopsTrace.dart(g.meta.trace);
+    const b=g.meta.business;
+    extra=b?`<details class="raw"><summary>사업의 내용 발췌 — ${esc(b.report)} (접수번호 ${esc(b.rcept_no)})</summary><pre>${esc(b.text)}</pre>${b.cut?'<div class="note-s">앞부분만 가져왔습니다.</div>':""}</details>`:"";
+  } else {
+    trace=AiopsTrace.web(g.meta,{run:g.run});
+  }
+  if(g.count>1) rows.push(["저장된 것",`${g.count}개 중 가장 최근 것`]);
+  return `<div class="sec mat">${title}${rowsHtml(rows)}${trace}${extra}<div class="tr-h" style="margin-top:10px;font-size:12.5px;font-weight:700">저장된 글${key==="company"?" (공시 사실)":" (출처 번호가 붙은 글)"} — 작성에 쓰이는 것</div><pre>${esc(g.text)}</pre>${g.cut?'<div class="note-s">너무 길어 앞부분만 보여 줍니다.</div>':""}</div>`;
+}
+function promptMapBlock(){   // 열려 있는 루프 실행의 작성자 질문에서 브리프가 있는 자리 (루프가 아닌 전체 시작 보기에서는 없음)
+  if(!cur||cur.kind==="prep") return `<div class="note-s">작성자 질문에서의 위치는 루프의 웹 검색 노드를 열면 보입니다.</div>`;
+  const k="pm:"+cur.run_id, m=mat[k];
+  if(!m){ loadMaterial(k,"/api/v2/loops/"+encodeURIComponent(cur.run_id)+"/prompt-map"); return `<div class="note-s">작성자 질문을 불러오는 중…</div>`; }
+  if(m.loading) return `<div class="note-s">작성자 질문을 불러오는 중…</div>`;
+  if(m.err) return `<div class="note-s">작성자 질문을 불러오지 못했습니다.</div>`;
+  return AiopsTrace.promptMap(m.got);
+}
+function materialHtml(v,st){   // 전체 시작의 한 단계(공시·웹 조사)를 열었을 때
+  if(!MATERIAL[st.key]) return "";
+  return materialBlock(v.run_id+"/"+st.key+"/"+st.state,"/api/v2/prep/"+encodeURIComponent(v.run_id)+"/material/"+st.key,st.key,st.state==="run");
+}
+const matOpen=new Set();   // 루프 화면에서 펼친 "프로젝트/자료"
+function projectMaterial(v){   // 어느 루프에서든 그 프로젝트의 공시·웹 검색 자료를 열어 봄 (전체 시작을 거치지 않았어도)
+  if(!v.project_id) return "";
+  const btn=key=>{const o=matOpen.has(v.project_id+"/"+key); return `<button class="back" type="button" data-mat="${key}" style="display:inline-block;margin-right:6px">${MATERIAL[key]} ${o?"접기":"보기"}</button>`};
+  const open=["company","brief","research"].filter(k=>matOpen.has(v.project_id+"/"+k)).map(k=>materialBlock("p:"+v.project_id+"/"+k,"/api/v2/projects/"+encodeURIComponent(v.project_id)+"/material/"+k,k,false)).join("");
+  return `<div class="sec"><div class="sec-l">준비 자료 — 공시 · 웹 검색 <span class="note-s" style="margin:0">그래프 왼쪽의 노드와 같은 내용</span></div>${btn("company")}${btn("brief")}${btn("research")}<div class="note-s">DART와 웹 검색이 무엇을 물었고 무엇을 받아 왔는지, 어느 인용을 골라 작성자에게 줬는지 봅니다. 프로젝트에 저장된 자료를 읽어 오므로 끝난 뒤에도 볼 수 있습니다.</div></div>${open}`;
+}
+function prepDetail(which){
+  const v=cur, loopsOf=loops.filter(l=>l.kind!=="prep"&&l.project_id===v.project_id);
+  let h="";
+  if(which!=="loop"){
+    const st=v.steps.find(x=>x.id===which)||{label:which,state:"idle",note:"",outcome:""}, n=v.nodes[which]||{state:"idle",label:"대기"};
+    h+=`<button class="back" type="button" id="back">‹ 전체 단계</button><div class="sec"><div class="sec-l">${esc(st.label)}</div>${rowsHtml([["상태",esc(n.label)],["결과 메모",esc(st.note||"—")]],STATE_CLS[n.state])}</div>${materialHtml(v,st)}`;
+    if(which==="s_drafting"&&loopsOf.length) h+=`<div class="sec"><div class="sec-l">문항별 루프</div>${loopsOf.map(l=>`<button class="back" type="button" data-goto="${esc(l.run_id)}" style="display:block">${esc(l.question||nameOf(l))} · ${STATUS_TXT[l.status]||l.status} · 라운드 ${l.round}/${l.max_rounds} →</button>`).join("")}</div>`;
+  } else {
+    h+=`<div class="sec"><div class="sec-l">요약</div>${rowsHtml([["프로젝트",esc(nameOf(v))],["상태",esc(STATUS_TXT[v.status]||v.status)],["지금",esc(v.step_now?v.step_now+(v.step_note?" · "+v.step_note:""):"—")]],v.status==="failed"?"bad":"")}</div>`;
+    if(v.message) h+=`<div class="sec"><div class="box warn">${esc(v.message)}</div></div>`;
+    h+=`<div class="sec"><div class="sec-l">단계</div>${v.steps.map(x=>`<div class="box" style="margin-bottom:6px"><b>${esc(x.label)}</b> <span class="note-s" style="margin:0">${({done:"완료",run:"진행 중",idle:"대기",block:"멈춤"})[x.state]||x.state}${x.outcome==="skipped"?" (건너뜀)":""}</span>${x.note?`<div class="note-s" style="margin:2px 0 0">${esc(x.note)}</div>`:""}</div>`).join("")}</div>`;
+    if(loopsOf.length) h+=`<div class="sec"><div class="sec-l">문항별 루프</div>${loopsOf.map(l=>`<button class="back" type="button" data-goto="${esc(l.run_id)}" style="display:block">${esc(l.question||nameOf(l))} · ${STATUS_TXT[l.status]||l.status} · 라운드 ${l.round}/${l.max_rounds} →</button>`).join("")}</div>`;
+    if(v.project_id) h+=`<div class="sec"><a class="lnk" href="/v2/projects">프로젝트 화면 →</a> <a class="lnk" href="/v2/pick?project=${encodeURIComponent(v.project_id)}" style="margin-left:12px">에이전트 고르기 →</a></div>`;
+    if(v.status==="running"&&v.project_id) h+=`<div class="sec"><div class="sec-l">실행 중</div><button type="button" id="stop-prep" style="border:1px solid var(--bad);color:var(--bad);background:var(--surface);border-radius:8px;padding:6px 14px;font-weight:600;cursor:pointer">멈추기</button><span id="stop-msg" class="note-s" style="margin-left:8px"></span><div class="note-s">진행 중인 호출 하나는 끝까지 갑니다. 이미 끝난 단계와 쓴 글은 남습니다.</div></div>`;
+  }
+  setHead(which==="loop"?"loop":"hex",which==="loop"?nameOf(v):(v.steps.find(x=>x.id===which)||{label:which}).label); $("#i-body").innerHTML=h;
+  const b=$("#back"); if(b) b.addEventListener("click",()=>openPanel("loop"));
+  document.querySelectorAll("#i-body [data-goto]").forEach(x=>x.onclick=()=>{autoFollow=false;select(x.dataset.goto)});
+  const sp=$("#stop-prep"); if(sp) sp.onclick=async()=>{ sp.disabled=true; try{ const r=await fetch("/api/projects/"+encodeURIComponent(v.project_id)+"/pipeline/stop",{method:"POST"}); const j=await r.json().catch(()=>({})); $("#stop-msg").textContent=r.ok?"멈추는 중입니다…":(typeof j.detail==="string"?j.detail:"멈추지 못했습니다"); }catch(e){ $("#stop-msg").textContent="멈추지 못했습니다"; sp.disabled=false; } };
+}
+function renderGraph(){
+  if(cur.kind==="prep") return renderPrep(cur);
+  const v=cur, svg=$("#svg"), s=id=>v.nodes[id].state;
+  const ids=orderOf(v).map(o=>o.id), {pos,W}=layoutOf(v), first=ids[0];
+  graphW=W; $("#graph").style.width=W+"px"; svg.setAttribute("viewBox",`0 0 ${W} ${H}`);
+  const started=(v.round>0&&s(first)!=="idle")?"done":"idle";
+  const cls=(a,b,back)=>{
+    if(back){ if(v.back&&s(first)==="run") return "act"; return v.back?"done":"idle"; }
+    if(a==="done"&&b==="run") return "act";
+    if((a==="done"||a==="block"||a==="run")&&(b==="done"||b==="wait"||b==="block"||b==="run")) return "done";
+    return "idle";
+  };
+  const edges=[{c:cls(started,s(first)),d:`M44 ${Y}H${pos[first].left}`}];
+  const have=prepHave[v.project_id]||{};
+  const prepSvg=hasPrep(v)?PREP_NODES.map(n=>{   // 공시·웹 검색: 가져와서 저장된 자료가 있으면 실선, 없으면 점선. 눌러서 무엇을 어떻게 찾았는지 봄
+    const cx=X0+60, cy=Y+n.dy, st=have[n.key]?"done":"idle", label=have[n.key]===undefined?"확인 중":have[n.key]?"있음":"없음", id="prep:"+n.key;
+    edges.push({c:have[n.key]?"done":"idle",d:`M${cx+60} ${cy}C${cx+104} ${cy} ${pos[first].left-46} ${Y} ${pos[first].left} ${Y}`});
+    return `<g class="node ${st}${panel===id?" sel":""}" data-id="${id}" tabindex="0" role="button" aria-label="${n.name} ${label}"><rect class="shape" x="${cx-60}" y="${cy-28}" width="120" height="56" rx="12"/><text class="nm" x="${cx}" y="${cy+6}">${n.name}</text><text class="st" x="${cx}" y="${cy-42}">${have[n.key]?'<tspan class="c-ok">✓ </tspan>':""}${label}</text></g>`}).join(""):"";
+  for(let i=0;i<ids.length-1;i++){const a=ids[i],b=ids[i+1]; edges.push({c:cls(s(a),s(b)),d:`M${pos[a].right} ${Y}H${pos[b].left}`})}
+  const gx=pos.g.cx, fx=pos[first].cx, fb=Y+HALF[pos[first].shape][1]+2;   // 판정에서 루프의 첫 단계로 되돌아가는 곡선
+  edges.push({c:cls(s("g"),s(first),1),d:`M${gx} ${Y+50}C${gx} 322 ${fx} 322 ${fx} ${fb}`,back:1});
+  const defs=`<defs><filter id="glow" x="-60%" y="-90%" width="220%" height="280%"><feGaussianBlur stdDeviation="13"/></filter><marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1.2L9 5 1 8.8z" fill="context-stroke"/></marker></defs>`;
+  const edgeSvg=edges.map(e=>`<path class="e ${e.c}" d="${e.d}" marker-end="url(#ah)"/>`+
+    (e.c==="act"&&!reduce?`<circle class="travel" r="4.5"><animateMotion dur="${e.back?3:1.4}s" repeatCount="indefinite" path="${e.d}"/></circle>`:"")).join("");
+  const pill=v.round>0?`라운드 ${v.round}/${v.max_rounds}`+(v.back&&v.prev_score!=null?` · ${sc(v.prev_score)}점 < ${sc(v.pass_score)} 재작성`:""):"미달이면 재작성";
+  const live=ids.filter(k=>k!=="h").some(k=>s(k)==="run");
+  const pw=Math.max(150,pill.length*10.5), pcx=(gx+fx)/2;
+  const pillSvg=`<g class="rpill${live?" live":""}"><rect x="${pcx-pw/2}" y="276" width="${pw}" height="28" rx="14"/><text x="${pcx}" y="295">${esc(pill)}</text></g>`;
+  const pass=`<text class="elab" x="${(pos.g.right+pos.h.left)/2}" y="${Y-10}">${v.blocked?"막힘 · 사람이 정함":"통과 · 상한 도달"}</text>`;
+  const start=`<circle class="start" cx="34" cy="${Y}" r="5"/><text class="elab" x="34" y="${Y-18}">입력</text>`;
+  // 이 실행은 시작 때의 순서로 도는데 프로젝트에 저장된 순서는 이미 다르다: 그래프 아래에 알려 줌 (바꾼 순서는 다음 실행부터)
+  const changed=v.loop_changed?`<text class="elab warnt" x="${pcx}" y="334">프로젝트에 저장된 순서는 다릅니다 · 새로 시작하는 실행부터 적용</text>`:"";
+  svg.innerHTML=defs+edgeSvg+start+pass+pillSvg+changed+prepSvg+ids.map(id=>nodeMarkup(id,v,pos)).join("");
+}
+
+/* ---- 상세 패널 ---- */
+function shapeIcon(shape){
+  const p={rect:'<rect x="3" y="7" width="20" height="12" rx="4"/>',pill:'<rect x="2" y="7" width="22" height="12" rx="6"/>',circle:'<circle cx="13" cy="13" r="8"/>',diamond:'<polygon points="13,3 23,13 13,23 3,13"/>',hex:'<polygon points="8,5 18,5 24,13 18,21 8,21 2,13"/>',loop:'<path d="M21 13a8 8 0 01-14 5M5 13a8 8 0 0114-5"/><path d="M19 4v4h-4M7 22v-4h4"/>'}[shape];
+  return `<svg viewBox="0 0 26 26" fill="none" stroke="#141413" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+}
+function setHead(shape,title){$("#i-ico").innerHTML=shapeIcon(shape);$("#i-title").textContent=title;$("#ops-link").href="/v2/history#"+encodeURIComponent(cur.run_id)}
+const STATUS_TXT={running:"진행 중",awaiting_approval:"결정 대기",approved:"승인",rejected:"반려",failed:"실패",stopped:"중지됨",done:"완료"};
+const STATE_TXT={done:"완료",run:"진행 중",idle:"대기",wait:"결정 대기",block:"막힘"};
+const STATE_CLS={done:"ok",run:"",idle:"",wait:"wait",block:"bad"};
+const rowsHtml=(rows,firstCls)=>`<div class="rows">${rows.map(([k,x],i)=>`<div class="row"><span>${k}</span><b class="${i===0?firstCls||"":""}">${x}</b></div>`).join("")}</div>`;
+const curRound=v=>v.rounds.find(r=>r.n===v.round)||null;
+const REASON_TXT={passed:"통과 점수 도달",max_rounds:"라운드 상한 도달 (기준 미달)",stopped:"사람이 멈췄습니다",budget_exceeded:"예산 소진",step:"한 라운드 끝 (단계 승인)"};
+
+/* 실패한 실행: 왜 실패했는지, 어떻게 하면 되는지 (서버가 풀어 준 말 + 기록된 오류) */
+function failHtml(v){
+  const f=v.failure; if(!f) return "";
+  return `<div class="sec"><div class="sec-l">실패한 이유</div><div class="box warn"><b>${esc(f.why)}</b><br>${esc(f.do)}<div class="note-s" style="margin:8px 0 0">오류 기록 · ${esc(f.detail)}</div></div>${v.project_id?`<a class="lnk" style="margin-top:8px" href="/v2/projects#${encodeURIComponent(v.project_id)}">프로젝트에서 다시 시작 →</a>`:""}</div>`;
+}
+
+/* ---- 사람의 결정: 승인 · 계속 · 수정 요청 · 반려 (결정 화면과 같은 API). 3초마다 다시 그려도 쓰던 의견은 남는다 ---- */
+let decText="", decRun=null, decErr="", decBusy=false;
+function decideHtml(v){
+  if(decRun!==v.run_id){decRun=v.run_id;decText="";decErr=""}
+  const step=v.stop_reason==="step", d=decBusy?" disabled":"";
+  return `<div class="sec"><div class="sec-l">사람의 결정</div><div class="dec"><p>${step?`라운드 ${v.round} 완료. <b>계속</b>하면 다음 라운드를 진행하고, <b>승인</b>하면 지금 글이 확정됩니다.`:esc(REASON_TXT[v.stop_reason]||"루프가 멈췄습니다")+". 확정은 사람만 할 수 있습니다."}</p>
+    <textarea id="dec-comment" placeholder="${step?"추가 피드백 (선택) · 수정 요청 / 반려 사유":"수정 요청 / 반려 사유 (수정 요청은 필수)"}">${esc(decText)}</textarea>
+    <div class="btns">${step?`<button type="button" data-dec="continue"${d}>계속 (다음 라운드)</button>`:""}<button type="button" class="pri" data-dec="approve"${d}>승인</button>${step?"":`<button type="button" data-dec="revise"${d}>수정 요청</button>`}<button type="button" class="bad" data-dec="reject"${d}>반려</button></div>
+    <div class="err" id="dec-err">${decBusy?"처리 중입니다… (수정 요청·계속은 다음 라운드가 끝나야 돌아옵니다)":esc(decErr)}</div>
+    <a class="lnk" style="margin-top:10px" href="/v2/decisions#${encodeURIComponent(v.run_id)}">만들어진 글 읽고 결정하기 →</a></div></div>`;
+}
+async function decide(kind){
+  if(!cur||decBusy) return;
+  const v=cur, text=($("#dec-comment")||{}).value||decText;
+  if(kind==="revise"&&!text.trim()){decErr="수정 요청에는 무엇을 고칠지 적어 주세요";return openPanel(panel,true)}
+  if(kind==="reject"&&!confirm("반려하면 이 실행은 여기서 끝납니다. 반려할까요?")) return;
+  decBusy=true; decErr=""; openPanel(panel,true);
+  try{
+    const r=await fetch(`/api/office/runs/${encodeURIComponent(v.run_id)}/decision`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({decision:kind,comment:text})});
+    if(!r.ok){const j=await r.json().catch(()=>({})); throw new Error(typeof j.detail==="string"?j.detail:"결정하지 못했습니다 ("+r.status+")")}
+    decText=""; decErr="";
+  }catch(e){decErr=e.message||"결정하지 못했습니다"}
+  decBusy=false; await load(); if(panel) openPanel(panel,true);
+}
+
+/* 서버가 준 응답 그대로 (보이는 값이 서버 값인지 화면 계산인지 가려내는 용도). 접힘 상태는 3초마다 다시 그려도 유지 */
+/* ---- 에이전트가 어떻게 응답했는지 (필요할 때만, 한 실행씩 가져옴. 목록 응답에는 글이 없음) ---- */
+let resp={run:null,calls:[],loaded:false,err:false}; const openCalls=new Set();
+async function loadResponses(){
+  if(!cur) return; const id=cur.run_id;
+  try{
+    const r=await fetch(`/api/v2/loops/${encodeURIComponent(id)}/responses`,{cache:"no-store"}); if(!r.ok) throw new Error(r.status);
+    const j=await r.json(); if(!cur||cur.run_id!==id) return;
+    const changed=resp.run!==id||!resp.loaded||resp.calls.length!==j.calls.length;
+    resp={run:id,calls:j.calls,loaded:true,err:false};
+    if(changed&&panel&&!panelHasSelection()&&!typingDecision()) openPanel(panel,true);
+  }catch(_){ if(cur&&cur.run_id===id){resp={run:id,calls:[],loaded:false,err:true}; if(panel&&!panelHasSelection()&&!typingDecision()) openPanel(panel,true)} }
+}
+const reviewerName=(a,v)=>{const id=a.slice(9), r=(v.reviewers||[]).find(x=>x.id===id); return r?r.label:id};   // agent "reviewer:<id>"
+const callTitle=(c,v)=>{const nm=c.agent&&c.agent.startsWith("loop:")?((orderOf(v).find(o=>o.id==="a:"+c.agent.slice(5))||{}).name||c.agent):(c.agent&&c.agent.startsWith("reviewer:")?reviewerName(c.agent,v):(AGENT[c.agent]||c.agent));return `<b>라운드 ${c.round} · ${esc(nm)}</b>`};
+function critHtml(list){return list.map(x=>`<div class="crit"><div class="h"><b>${esc(x.name)}</b>${x.weight!=null?`<span class="w num">가중치 ${x.weight}</span>`:""}<span class="s num">${sc(x.score)}</span></div><div class="f">${esc(x.feedback||"(말한 내용 없음)")}</div></div>`).join("")}
+function callBody(c,v){
+  if(c.failed) return `<div class="box warn">호출이 실패했습니다 — ${esc(c.error||"")}</div>`;
+  let h="";
+  if(c.purpose==="write"&&c.received){
+    const g=c.received, parts=[];
+    if(g.criteria.length) parts.push(`<div class="cap">받은 수정 지시 — 라운드 ${g.from_round}의 리뷰 (낮은 점수 순)</div>`+critHtml([...g.criteria].sort((a,b)=>a.score-b.score)));
+    if(g.blocked_by.length) parts.push(`<div class="cap">코드 검사에 걸린 것</div><ul class="pts">${g.blocked_by.map(b=>`<li class="bad">${esc(b)}</li>`).join("")}</ul>`);
+    if(g.agent_notes.length) parts.push(`<div class="cap">추가한 에이전트의 메모</div>`+g.agent_notes.map(n=>`<div class="crit"><div class="h"><b>${esc(n.label||n.id||"")}</b></div><div class="f">${esc(n.note)}</div></div>`).join(""));
+    h+=parts.join("");
+  }
+  if(c.purpose==="review"&&c.review){
+    const r=c.review;
+    h+=r.reviewer?`<div class="cap">${esc(r.reviewer)}의 점수 ${sc(r.total)} / 10 · 라운드 평균 ${sc(r.average)} · 통과 ${sc(r.pass_score??v.pass_score)} · ${r.passed?"통과":"미달"}${r.min_score?` · 리뷰어 최저 ${sc(r.min_score)}`:""}</div>`+critHtml(r.criteria)
+      :`<div class="cap">점수 ${sc(r.total)} / 10 · 통과 ${sc(r.pass_score??v.pass_score)} · ${r.passed?"통과":"미달"} (항목별 점수의 가중 평균)</div>`+critHtml(r.criteria);
+    if(r.blocked_by.length) h+=`<div class="cap">코드 검사에 걸린 것</div><ul class="pts">${r.blocked_by.map(b=>`<li class="bad">${esc(b)}</li>`).join("")}</ul>`;
+    if(r.checks&&r.checks.chars!=null) h+=`<div class="note-s">코드가 잰 글자 수 ${Number(r.checks.chars).toLocaleString()}자${r.checks.over?` · 제한을 ${r.checks.over}자 넘음`:""}</div>`;
+  }
+  const cap={write:"쓴 글",review:"모델이 보낸 원문(JSON)",critic:"메모"}[c.purpose]||"응답";
+  const body=`<div class="txt">${esc(c.text)}</div>${c.cut?'<div class="note-s">너무 길어 앞부분만 보입니다. 전문은 Ops에서 봅니다.</div>':""}`;
+  return h+(c.purpose==="review"?`<details class="raw"><summary>${cap}</summary>${body}</details>`:`<div class="cap">${cap}</div>${body}`);
+}
+function callsHtml(list,v,empty){
+  if(resp.err) return `<div class="box warn">응답을 가져오지 못했습니다. 잠시 뒤 다시 시도합니다.</div>`;
+  if(!resp.loaded) return `<div class="box">불러오는 중…</div>`;
+  if(!list.length) return `<div class="box">${esc(empty)}</div>`;
+  const top=list.length?list[list.length-1].seq:-1;   // a stack: the newest answer on top (and open until the reader opens or closes any), the older ones under it
+  return [...list].reverse().map(c=>`<details class="call" data-k="${c.seq}"${openCalls.has(String(c.seq))||(!callsTouched&&c.seq===top)?" open":""}><summary>${callTitle(c,v)}<span class="m num">${c.failed?"실패":`${(c.latency_ms/1000).toFixed(1)}초 · ${(c.tokens_in+c.tokens_out).toLocaleString()} 토큰`}</span></summary><div class="cb">${callBody(c,v)}</div></details>`).join("");
+}
+const callsOf=(id,v)=>id==="w"?resp.calls.filter(c=>c.purpose==="write"):(id==="r"||id==="c")?resp.calls.filter(c=>c.purpose==="review"):id.startsWith("a:")?resp.calls.filter(c=>c.agent==="loop:"+id.slice(2)):[];
+/* 리뷰어가 무엇을 평가하는지: 이 실행이 시작할 때의 평가 기준 */
+function rubricHtml(v){
+  const total=v.rubric.reduce((a,c)=>a+c.weight,0)||1;
+  const rows=v.rubric.length?v.rubric.map(c=>`<div class="rb"><div class="h"><b>${esc(c.name)}</b><span class="w num">${Math.round(c.weight/total*100)}%</span></div>${c.description?`<div class="d">${esc(c.description)}</div>`:""}</div>`).join(""):`<div class="box">이 실행에는 평가 기준이 기록돼 있지 않습니다.</div>`;
+  return `<div class="sec"><div class="sec-l"><span>리뷰어가 평가하는 것</span><span class="num">통과 ${sc(v.pass_score)}점</span></div><div class="rows" style="padding:2px 12px">${rows}</div>
+    <div class="note-s">항목마다 0~10점을 매기고, 총점은 가중 평균입니다. 근거에 없는 수치와 글자 수 초과는 이 기준과 별개로 코드가 따로 검사해서 점수가 높아도 통과하지 못하게 합니다.
+    ${v.project_id?`<a class="lnk" style="margin-top:8px" href="/v2/loop?project=${encodeURIComponent(v.project_id)}&agent=r#rubric">평가 기준과 통과 점수 바꾸기 →</a>`:"기준은 프로젝트에 속한 실행에서만 바꿀 수 있습니다."}</div></div>`;
+}
+let callsTouched=false;
+document.addEventListener("toggle",e=>{const d=e.target; if(d&&d.classList&&d.classList.contains("call")){callsTouched=true; d.open?openCalls.add(d.dataset.k):openCalls.delete(d.dataset.k)}},true);
+
+let rawOpen=false, gotAt=null;
+const clock=d=>d.toTimeString().slice(0,8);
+function rawSection(obj){
+  const text=JSON.stringify(obj,null,2);
+  return `<div class="sec"><details class="raw"${rawOpen?" open":""}><summary>응답 원본 (JSON)</summary>
+    <pre>${esc(text)}</pre><button class="cp" type="button" data-copy>복사</button><span class="when num">${gotAt?"받은 시각 "+clock(gotAt):""}</span></details></div>`;
+}
+const typingDecision=()=>document.activeElement&&document.activeElement.id==="dec-comment";
+const panelHasSelection=()=>{const s=getSelection();return !!s&&!s.isCollapsed&&$("#i-body").contains(s.anchorNode)};
+
+function loopDetail(){
+  const v=cur, scored=v.rounds.filter(r=>r.score!=null), last=scored[scored.length-1], best=scored.length?Math.max(...scored.map(r=>r.score)):null;
+  const cls=v.blocked?"bad":{awaiting_approval:"wait",approved:"ok",failed:"bad"}[v.status]||"";
+  const who=a=>AGENT[a]||(a.startsWith("loop:")&&(orderOf(v).find(o=>o.id==="a:"+a.slice(5))||{}).name)||(a.startsWith("reviewer:")&&reviewerName(a,v))||a;
+  const now=v.now?`${who(v.now.agent)}가 ${DOING[v.now.purpose]||v.now.purpose}`:(v.status==="awaiting_approval"?"사람의 결정을 기다림":"—");
+  let h=v.status==="awaiting_approval"?decideHtml(v):failHtml(v);   // waiting for a person: the decision is the first thing in the panel; failed: the reason
+  h+=v.loop_changed?`<div class="sec"><div class="box warn">이 실행은 <b>시작할 때의 루프 순서</b>로 돌고 있습니다. 프로젝트에 저장된 순서는 이와 달라서, 바꾼 순서는 <b>새로 시작하는 실행부터</b> 적용됩니다.</div></div>`:"";
+  h+=`<div class="sec"><div class="sec-l">요약</div>${rowsHtml([
+    ["이름",esc(nameOf(v))],["문항",esc(v.question||"—")],["상태",(v.blocked?"막힘 · ":"")+(STATUS_TXT[v.status]||v.status)],["지금",esc(now)],
+    ["라운드",`<span class="num">${v.round} / ${v.max_rounds}</span>`],
+    ["점수",last?`<span class="num">최근 ${sc(last.score)} · 최고 ${sc(best)} · 통과 ${sc(v.pass_score)}</span>`:`<span class="num">통과 ${sc(v.pass_score)} (채점 전)</span>`],
+    ...(v.reviewers&&v.reviewers.length?[["리뷰어",`${v.reviewers.length}명이 동시에 채점 · 점수는 평균${v.min_score?` · 한 명이라도 ${sc(v.min_score)}점 미만이면 통과 못함`:""}`]]:[]),
+    ["지출",`<span class="num">${usd(v.usage.cost_usd)} / ${usd(v.usage.budget_usd)}</span>`]],cls)}</div>`;
+  h+=projectMaterial(v);
+  const u=usage&&usageKey===(v.project_id||"")?usage:null;
+  h+=`<div class="sec"><div class="sec-l">토큰 사용량</div>${rowsHtml([
+    ["이 실행",`<span class="num">${tokLine({tokens:v.usage.tokens_in+v.usage.tokens_out,tokens_in:v.usage.tokens_in,tokens_out:v.usage.tokens_out,cost_usd:v.usage.cost_usd})}</span>`],
+    ...(u&&u.project?[["이 프로젝트",`<span class="num">${tokLine(u.project)}</span>`]]:[]),
+    ...(u?[["이번 달",`<span class="num">${esc(u.month.label)} · ${tokLine(u.month)}</span>`]]:[])])}
+    <div class="note-s">이번 달 합계는 매월 1일 0시에 처음부터 다시 쌓입니다. 비용은 토큰 × 설정 단가로 계산한 추정치라 게이트웨이 청구와 다를 수 있습니다.</div></div>`;
+  if(v.rounds.length){
+    const hasAgents=orderOf(v).some(o=>o.id.startsWith("a:"));
+    const mx=Math.max(...v.rounds.map(r=>r.write_s+r.review_s+(r.agent_s||0)),1);
+    h+=`<div class="sec"><div class="sec-l"><span>라운드 기록</span><span class="legend"><span><i style="background:var(--role-w)"></i>작성</span><span><i style="background:var(--role-r)"></i>리뷰</span>${hasAgents?'<span><i style="background:#C9B8A6"></i>추가한 에이전트</span>':""}</span></div>`+
+    v.rounds.map((r,i)=>{
+      const tot=r.write_s+r.review_s+(r.agent_s||0), wd=x=>(x/mx*100).toFixed(1)+"%", pass=r.passed, ps=i>0?v.rounds[i-1].score:null;
+      const chg=(r.score!=null&&ps!=null)?`<span class="chg${r.score-ps<0?" neg":""}">${r.score-ps>=0?"+":""}${(r.score-ps).toFixed(1)}</span>`:"";
+      const seg=(k,x,sec)=>(x||r.live===sec)?`<span class="${r.live===sec?"lv":k}" style="width:${x?wd(x):"12%"}"></span>`:"";
+      const low=[...r.criteria].sort((a,b)=>a.score-b.score).slice(0,2);
+      const pts=r.blocked_by.map(b=>`<li class="bad">${esc(b)}</li>`).concat(r.score!=null?low.map(c=>`<li>낮은 항목 · ${esc(c.name)} ${sc(c.score)}</li>`):[]).concat(r.reviewers&&r.reviewers.length?[`<li>리뷰어별 · ${r.reviewers.map(x=>`${esc(x.label)} <span class="num">${sc(x.total)}</span>`).join(" · ")}</li>`]:[]);
+      return `<div class="round${r.live?" cur":""}"><div class="round-h"><b>라운드 ${r.n}</b><span class="t num">${tot.toFixed(0)}초${r.live?" 경과":""}</span><span class="sc num ${pass?"pass":r.live?"live":""}">${r.live?"진행 중":r.score!=null?sc(r.score)+"점":"—"}${chg}</span></div>
+        <div class="gantt">${seg("a",r.agent_s,"critic")}${seg("w",r.write_s,"write")}${seg("r",r.review_s,"review")}</div><div class="round-m num">토큰 ${r.tokens.toLocaleString()} · ${usd(r.cost_usd)}</div>
+        ${pts.length?`<ul class="pts">${pts.join("")}</ul>`:""}</div>`;
+    }).join("")+`</div>`;
+  } else h+=`<div class="sec"><div class="sec-l">라운드 기록</div><div class="box">아직 호출이 시작되지 않았습니다.</div></div>`;
+  h+=`<div class="sec"><div class="sec-l"><span>에이전트 응답</span><span class="note-s" style="margin:0">눌러서 펼침</span></div>${callsHtml(resp.calls,v,"아직 응답이 없습니다.")}</div>`;
+  h+=`<div class="sec"><div class="sec-l">멈추는 조건</div><div class="box">통과 점수 ${sc(v.pass_score)} 도달 · 라운드 ${v.max_rounds}회 소진 · 예산 ${usd(v.usage.budget_usd)} 소진 중 하나가 되면 멈추고 사람의 결정을 기다립니다. 수치·글자 수 검사에 걸리면 점수가 높아도 통과하지 못합니다.</div></div>`;
+  if(v.project_id) h+=`<div class="sec"><div class="sec-l">루프 순서</div><a class="lnk" href="/v2/loop?project=${encodeURIComponent(v.project_id)}">이 프로젝트의 루프 순서 편집 →</a><div class="note-s">바꾼 순서는 다음에 시작하는 실행부터 적용됩니다. 지금 도는 실행은 그대로 끝까지 갑니다.</div></div>`;
+  if(v.status==="running") h+=`<div class="sec"><div class="sec-l">실행 중</div><button type="button" id="stop-run" style="border:1px solid var(--bad);color:var(--bad);background:var(--surface);border-radius:8px;padding:6px 14px;font-weight:600;cursor:pointer">멈추기</button><span id="stop-msg" class="note-s" style="margin-left:8px"></span><div class="note-s">멈추면 지금 하고 있는 호출이 끝난 뒤 더 부르지 않고, 그때까지의 글이 남아 사람의 결정을 기다립니다. 멈추는 것은 결정이 아닙니다.</div></div>`;
+  if(v.status==="rejected"&&v.project_id&&v.deliverable_id) h+=`<div class="sec"><div class="sec-l">반려됨</div><button type="button" id="redraft" style="border:1px solid var(--accent);color:var(--accent-ink);background:var(--surface);border-radius:8px;padding:6px 14px;font-weight:600;cursor:pointer">다시 작성</button><span id="redraft-msg" class="note-s" style="margin-left:8px"></span><div class="note-s">이 문항을 프로젝트의 지금 설정으로 새로 씁니다. 반려한 실행은 그대로 남고, 반려 사유는 이어지지 않습니다.</div></div>`;
+  h+=rawSection(v);
+  setHead("loop",nameOf(v)); $("#i-body").innerHTML=h;
+  document.querySelectorAll("#i-body [data-mat]").forEach(b=>b.onclick=()=>{const id=v.project_id+"/"+b.dataset.mat; if(matOpen.has(id)) matOpen.delete(id); else {matOpen.add(id); delete mat["p:"+id]} openPanel("loop")});
+  const rb=$("#redraft");
+  if(rb) rb.onclick=async()=>{
+    const msg=$("#redraft-msg"), say=t=>{msg.textContent=t}, detail=j=>typeof j.detail==="string"?j.detail:"시작하지 못했습니다";
+    rb.disabled=true; say("확인 중…");
+    try{
+      const pr=await fetch("/api/projects/"+encodeURIComponent(v.project_id)), pj=await pr.json().catch(()=>({}));
+      if(!pr.ok){ say(detail(pj)); rb.disabled=false; return; }
+      const st=pj.settings||{}, real=st.mode==="hchat";
+      if(real&&!confirm("실제 LLM을 호출합니다 (문항 하나 예산 $"+st.budget_usd+"). 다시 작성할까요?")){ say(""); rb.disabled=false; return; }
+      const r=await fetch("/api/projects/"+encodeURIComponent(v.project_id)+"/deliverables/"+encodeURIComponent(v.deliverable_id)+"/draft",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirm_real:real})});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok){ say(detail(j)); rb.disabled=false; return; }
+      await load(); select(j.run_id);   // list first (select falls back to the first run if the id is not in it yet), then show the new run
+    }catch(e){ say("시작하지 못했습니다"); rb.disabled=false; }
+  };
+  const sb=$("#stop-run");
+  if(sb) sb.onclick=async()=>{ sb.disabled=true; try{ const r=await fetch("/api/runs/"+encodeURIComponent(v.run_id)+"/stop",{method:"POST"}); const j=await r.json().catch(()=>({})); $("#stop-msg").textContent=r.ok?"멈추는 중입니다…":(typeof j.detail==="string"?j.detail:"멈추지 못했습니다"); }catch(e){ $("#stop-msg").textContent="멈추지 못했습니다"; sb.disabled=false; } };
+}
+function editLink(v,id,nd){   // this agent's own card in the loop editor: see what it is told and change it
+  if(!v.project_id) return `<div class="sec"><div class="note-s">이 실행은 프로젝트에 속하지 않아 설정을 고칠 수 없습니다.</div></div>`;
+  const what={w:"프롬프트와 모델",r:"평가 기준 · 프롬프트 · 모델",c:"평가 기준 · 프롬프트 · 모델",g:"통과 점수와 라운드 상한",h:"역할 설명"}[id]||"지침과 모델";
+  return `<div class="sec"><a class="lnk" href="/v2/loop?project=${encodeURIComponent(v.project_id)}&agent=${encodeURIComponent(id)}">${esc(nd.name)} 보기 · 고치기 → <span class="note-s" style="margin:0">${what}</span></a></div>`;
+}
+function nodeDetail(id){
+  const v=cur, nd=defOf(v,id), n=v.nodes[id], r=curRound(v);
+  const cls=STATE_CLS[n.state];
+  const rows=[["상태",esc(n.label&&n.state!=="idle"?n.label:STATE_TXT[n.state])]];
+  if(id==="w"&&r) rows.push(["작성 소요",`<span class="num">${r.write_s.toFixed(1)}초</span>`]);
+  if(id==="r"&&r) rows.push(["리뷰 소요",`<span class="num">${r.review_s.toFixed(1)}초</span>`]);
+  if((id==="w"||id==="r")&&r) rows.push(["이번 라운드",`<span class="num">토큰 ${r.tokens.toLocaleString()} · ${usd(r.cost_usd)}</span>`]);
+  if(n.elapsed_s!=null) rows.push(["경과",`<span class="num elapsed" data-t="${n.elapsed_s}">${fmt(n.elapsed_s)}</span>`]);
+  if(id==="c"&&r&&r.score!=null) rows.push(["총점",`<span class="num">${sc(r.score)} / 10 · 통과 ${sc(v.pass_score)}</span>`]);
+  if(id==="g"){rows.push(["라운드",`<span class="num">${v.round} / ${v.max_rounds}</span>`]);
+    if(v.stop_reason) rows.push(["멈춘 이유",esc(REASON_TXT[v.stop_reason]||v.stop_reason)]);}
+  if((id==="r"||id==="c")&&v.reviewers&&v.reviewers.length){
+    rows.push(["리뷰어",`<span class="num">${v.reviewers.map(x=>esc(x.label)).join(" · ")}</span>`]);
+    if(r&&r.reviewers&&r.reviewers.length) rows.push(["이번 라운드",`<span class="num">${r.reviewers.map(x=>esc(x.label)+" "+sc(x.total)).join(" · ")}</span>`]);
+    rows.push(["통과 조건",`평균 ${sc(v.pass_score)}점 이상${v.min_score?` · 모두 ${sc(v.min_score)}점 이상`:""}`]);
+  }
+  if(id==="h") rows.push(["다음",v.status==="awaiting_approval"?"승인 · 수정 요청 · 반려 중 하나":"—"]);
+  if(nd.agent) rows.push(["리뷰어의 지적",nd.reads?"함께 읽고 지적마다 고칠 방법을 씀":"읽지 않음 (글만 읽음)"]);
+  if(nd.agent&&r) rows.push(["이번 라운드",`<span class="num">추가한 에이전트 소요 합계 ${r.agent_s.toFixed(1)}초</span>`]);
+  let h=`<button class="back" type="button" id="back">‹ 루프 전체</button><div class="sec"><div class="sec-l">설명</div><div class="box">${nd.desc}</div></div>`;
+  h+=`<div class="sec"><div class="sec-l">상태</div>${rowsHtml(rows,cls)}</div>`;
+  if(id==="c"&&r&&r.criteria.length) h+=`<div class="sec"><div class="sec-l">항목별 점수</div>${r.criteria.map(c=>`<div class="sc-row"><span>${esc(c.name)}</span><i style="--w:${Math.max(0,Math.min(100,c.score*10))}%"></i><b class="num">${sc(c.score)}</b></div>`).join("")}</div>`;
+  if(id==="g"&&r&&r.blocked_by.length) h+=`<div class="sec"><div class="sec-l">코드 검사에 걸린 것</div><ul class="pts">${r.blocked_by.map(b=>`<li class="bad">${esc(b)}</li>`).join("")}</ul></div>`;
+  if(id==="h"&&v.status==="awaiting_approval") h+=decideHtml(v);
+  if(n.state==="block") h+=failHtml(v);
+  if(id==="r"||id==="c") h+=rubricHtml(v);
+  if(id!=="g"&&id!=="h"){
+    const title={w:"작성자가 받은 지시와 쓴 글",r:"리뷰어의 응답",c:"라운드별 채점 결과"}[id]||"에이전트의 메모";
+    h+=`<div class="sec"><div class="sec-l"><span>${title}</span><span class="note-s" style="margin:0">눌러서 펼침</span></div>${callsHtml(callsOf(id,v),v,"아직 응답이 없습니다.")}</div>`;
+  }
+  if(id!=="h"||v.project_id) h+=editLink(v,id,nd);
+  h+=rawSection({node:id,...n,round:r});   // this node's state, and the round it is about
+  setHead(nd.shape,nd.name); $("#i-body").innerHTML=h;
+  $("#back").addEventListener("click",()=>openPanel("loop"));
+}
+function prepNodeDetail(key){   // 흐름의 공시·웹 검색 노드를 눌렀을 때: 저장된 자료와 찾은 과정
+  const v=cur;
+  $("#i-body").innerHTML=`<button class="back" type="button" id="back">‹ 루프 전체</button>`+materialBlock("p:"+v.project_id+"/"+key,"/api/v2/projects/"+encodeURIComponent(v.project_id)+"/material/"+key,key,false);
+  setHead("rect",MATERIAL[key]);
+  $("#back").addEventListener("click",()=>openPanel("loop"));
+}
+function openNode(id){   // 노드를 눌러 열 때마다 자료를 새로 읽음 (다시 가져온 것이 보이도록)
+  if(id.startsWith("prep:")&&cur.project_id){ delete mat["p:"+cur.project_id+"/"+id.slice(5)]; delete mat["pm:"+cur.run_id]; }
+  openPanel(id);
+}
+function openPanel(which,fromLoad){
+  panel=which; if(!cur) return;
+  if(cur.kind==="prep"){ prepDetail(which); $("#insp").classList.add("on"); document.querySelectorAll(".node").forEach(n=>n.classList.toggle("sel",n.dataset.id===which)); requestAnimationFrame(fit); return; }
+  if(!fromLoad&&resp.run!==cur.run_id){resp={run:cur.run_id,calls:[],loaded:false,err:false}; loadResponses()}   // another run: fetch its answers
+  which==="loop"?loopDetail():which.startsWith("prep:")?prepNodeDetail(which.slice(5)):nodeDetail(which);
+  $("#insp").classList.add("on");
+  document.querySelectorAll(".node").forEach(n=>n.classList.toggle("sel",n.dataset.id===which));
+  requestAnimationFrame(fit);
+}
+function closePanel(){panel=null;$("#insp").classList.remove("on");document.querySelectorAll(".node").forEach(n=>n.classList.remove("sel"));requestAnimationFrame(fit)}
+
+/* ---- 선택·목록 ---- */
+function renderMenu(){
+  $("#menu").innerHTML=["진행 중","결정 대기","최근"].map(g=>{
+    const it=loops.filter(l=>l.group===g); if(!it.length) return "";
+    return `<div class="mg">${g} ${it.length}</div>`+it.map(l=>`<button class="mi${cur&&cur.run_id===l.run_id?" on":""}" type="button" data-id="${esc(l.run_id)}"><div class="mi-t"><i class="dot ${dotOf(l)}"></i><span>${esc(nameOf(l))}</span></div>${l.question?`<div class="mi-q">${esc(l.question)}</div>`:""}<div class="mi-s">${STATUS_TXT[l.status]||l.status} · ${l.kind==="prep"?`${l.steps.filter(x=>x.state==="done"||x.outcome==="skipped").length}/${l.steps.length} 단계`:`라운드 ${l.round}/${l.max_rounds}`}</div></button>`).join("");
+  }).join("")||'<div class="mg" style="font-weight:400">진행 중인 루프가 없습니다</div>';
+  const w=loops.filter(l=>l.group==="결정 대기").length, r=loops.filter(l=>l.group==="진행 중").length;
+  $("#sum").textContent=w||r?`진행 중 ${r} · 결정 대기 ${w}`:"실행 기록이 없습니다";
+  $("#pickt").textContent=cur?nameOf(cur):"루프"; $("#pickd").className="dot "+(cur?dotOf(cur):"idle");
+}
+function fit(){
+  const v=$("#view"); if(!userZoom) scale=Math.max(.35,Math.min(1.5,(v.clientWidth-80)/graphW,(v.clientHeight-170)/H));
+  $("#graph").style.transform=`translate(-50%,-50%) scale(${scale})`;
+}
+function apply(){
+  $("#view").classList.toggle("none",!loops.length);
+  if(!loops.length){cur=null;renderMenu();closePanel();return}
+  cur=loops.find(l=>l.run_id===wantId)||loops[0]; wantId=cur.run_id;
+  if(cur.kind==="prep"&&autoFollow){ const lp=loops.find(l=>l.kind!=="prep"&&l.project_id===cur.project_id&&l.status==="running"); if(lp){cur=lp;wantId=lp.run_id;panel=null;$("#insp").classList.remove("on")} }   // the writing has begun: follow it, unless the person picked something
+  const pid=cur.project_id||""; if(wantUsageKey!==pid){wantUsageKey=pid;loadUsage()}   // another project: fetch its total
+  if(hasPrep(cur)){ const h=prepHave[pid]; if(!h||Date.now()-h.at>15000) loadPrepHave(pid) }
+  renderMenu(); renderGraph(); renderUsage();
+  if(panel&&cur.status==="running"&&cur.kind!=="prep") loadResponses();  // a run still going: new answers come in while the panel is open
+  if(panel&&!panelHasSelection()&&!typingDecision()) openPanel(panel);   // the open panel follows the new numbers (but not while someone is selecting text in it or writing a decision)
+  fit();
+}
+/* ---- 토큰 사용량 (이 프로젝트 합계 · 이번 달 합계) ---- */
+const tok=n=>n>=1e6?(n/1e6).toFixed(2)+"M":n>=1e3?(n/1e3).toFixed(n<1e4?1:0)+"k":String(n);
+const tokLine=u=>`${tok(u.tokens)} · 입력 ${u.tokens_in.toLocaleString()} · 출력 ${u.tokens_out.toLocaleString()} · ${usd(u.cost_usd)}`;
+let usage=null, usageKey=null, wantUsageKey=null;
+async function loadUsage(){
+  if(document.visibilityState!=="visible") return;
+  const pid=(cur&&cur.project_id)||"";
+  try{
+    const r=await fetch("/api/v2/usage"+(pid?"?project_id="+encodeURIComponent(pid):""),{cache:"no-store"}); if(!r.ok) return;
+    usage=await r.json(); usageKey=pid; renderUsage();
+    if(panel==="loop"&&!panelHasSelection()) openPanel("loop");
+  }catch(_){ /* the numbers just stay as they were */ }
+}
+function renderUsage(){
+  const el=$("#usage"); if(!usage){el.hidden=true;return}
+  const m=usage.month, p=(usage.project&&usageKey===((cur&&cur.project_id)||""))?usage.project:null;
+  const first=p?`<span title="${esc(tokLine(p))}">이 프로젝트 <b>${tok(p.tokens)}</b></span>`
+    :(cur?`<span title="프로젝트 없이 시작한 실행">이 실행 <b>${tok(cur.usage.tokens_in+cur.usage.tokens_out)}</b></span>`:"");
+  el.innerHTML=`${first}${first?"<i>|</i>":""}<span title="${esc(m.label+" 합계 · "+tokLine(m)+" · 매월 1일 0시에 처음부터 다시 셉니다")}">이번 달 <b>${tok(m.tokens)}</b></span>`;
+  el.hidden=false;
+}
+function select(id){wantId=id;userZoom=false;panel=null;$("#insp").classList.remove("on");apply()}
+
+/* ---- 가져오기 (3초 폴링, 숨겨진 탭은 멈춤) ---- */
+let timer=null;
+async function load(){
+  const c=$("#corner");
+  try{
+    const r=await fetch("/api/v2/loops",{cache:"no-store"}); if(!r.ok) throw new Error(r.status);
+    loops=await r.json(); gotAt=new Date(); c.hidden=true; apply(); stamp();
+  }catch(e){c.hidden=false;c.className="corner off";c.textContent="연결 끊김 · 다시 시도 중"}
+}
+function stamp(){   // when the numbers on screen were received; turns red if the polling has stalled
+  const s=$("#stamp"); if(!gotAt){s.hidden=true;return}
+  s.hidden=false; s.textContent="마지막 갱신 "+clock(gotAt); s.classList.toggle("stale",Date.now()-gotAt>3*POLL_MS+1000);
+}
+function loop(){clearTimeout(timer);if(document.visibilityState==="visible")load().finally(()=>{timer=setTimeout(loop,POLL_MS)});else timer=setTimeout(loop,POLL_MS)}
+
+/* ---- 이벤트 ---- */
+$("#menu").addEventListener("click",e=>{const b=e.target.closest(".mi");if(b){autoFollow=false;select(b.dataset.id)}});
+$("#view").addEventListener("click",e=>{
+  if(!cur||e.target.closest(".vt,.zoom")) return;
+  const n=e.target.closest(".node"); n?openNode(n.dataset.id):openPanel("loop");
+});
+$("#svg").addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){const n=e.target.closest(".node");if(n){e.preventDefault();openNode(n.dataset.id)}}});
+$("#i-x").addEventListener("click",closePanel);
+$("#i-body").addEventListener("toggle",e=>{if(e.target.matches&&e.target.matches("details.raw"))rawOpen=e.target.open},true);
+$("#i-body").addEventListener("input",e=>{if(e.target.id==="dec-comment") decText=e.target.value});
+$("#i-body").addEventListener("click",async e=>{
+  const k=e.target.closest("[data-dec]"); if(k) return decide(k.dataset.dec);
+  const b=e.target.closest("[data-copy]"); if(!b) return;
+  const text=b.parentElement.querySelector("pre").textContent;
+  try{await navigator.clipboard.writeText(text);b.textContent="복사됨"}catch(_){b.textContent="복사 실패 · 직접 선택해 복사하세요"}
+  setTimeout(()=>{b.textContent="복사"},1500);
+});
+$("#zin").addEventListener("click",()=>{userZoom=true;scale=Math.min(2,scale+.1);fit()});
+$("#zout").addEventListener("click",()=>{userZoom=true;scale=Math.max(.3,scale-.1);fit()});
+$("#zfit").addEventListener("click",()=>{userZoom=false;fit()});
+window.addEventListener("resize",fit);
+document.addEventListener("keydown",e=>{if(e.key==="Escape"){closePanel()}});
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")loop()});
+setInterval(loadUsage,15000);
+setInterval(()=>{document.querySelectorAll(".elapsed").forEach(e=>{const t=+e.dataset.t+1;e.dataset.t=t;e.textContent=fmt(t)});stamp()},1000);
+{const h=decodeURIComponent(location.hash.slice(1)); if(h) wantId=h}   // /v2#<run_id> opens that loop
+loop();
+</script>
+</body>
+</html>

@@ -269,7 +269,7 @@ def test_the_declaration_tells_the_screen_what_can_be_chosen_and_the_pages_exist
     d = c.get("/api/offices").json()["career"]["custom_agents"]
     assert [i["key"] for i in d["inputs"]] == ["jd", "evidence", "research", "matching", "answers", "questions"]
     assert [i["key"] for i in d["after"]] == ["start", "company", "brief", "analyze", "research", "matching", "drafting", "consistency"]
-    assert c.get("/agents").status_code == 200 and c.get("/prompts").status_code == 200
+    assert c.get("/v2/agents").status_code == 200 and c.get("/v2/prompts").status_code == 200
     names = [f["name"] for f in c.get("/api/offices").json()["career"]["run_settings_fields"]]
     assert "custom_agents" in names and "pipeline_enabled" in names
 

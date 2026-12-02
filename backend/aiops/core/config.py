@@ -34,6 +34,7 @@ class LoopAgent(BaseModel):
     guidance: str = Field(min_length=1, max_length=4000)
     model: str = "claude-haiku-4-5"
     tools: list[str] = Field(default_factory=list)  # the tools it may call itself (web search); empty: it only reads the draft
+    reads_review: bool = False  # it is also shown the reviewer's latest feedback (and the code's own findings) and says how to fix each point
 
     @field_validator("tools")
     @classmethod
@@ -43,6 +44,17 @@ class LoopAgent(BaseModel):
         if bad:
             raise ValueError(f"a loop agent cannot use {', '.join(bad)} (only tools a model may call itself)")
         return list(dict.fromkeys(v))
+
+
+MAX_REVIEWERS = 4  # extra reviewers beside the main one
+
+
+class Reviewer(BaseModel):
+    """An extra reviewer: it scores the same draft at the same time as the run's main reviewer, with the same criteria and prompt. The totals are averaged."""
+
+    id: str = Field(pattern=r"^[A-Za-z0-9]{1,12}$")
+    label: str = Field(min_length=1, max_length=30)
+    model: str = ""  # "" = the main reviewer's model (a real gateway run only)
 
 
 DEFAULT_LOOP = ["write", "review"]
@@ -89,6 +101,15 @@ class RunConfig(BaseModel):
     prompt_refs: dict[str, str] = Field(default_factory=dict)  # role -> "name@version" it came from (provenance only)
     loop: list[str] = Field(default_factory=lambda: list(DEFAULT_LOOP))  # what one round does, in order: "write", "review", "agent:<id>"
     loop_agents: list[LoopAgent] = Field(default_factory=list)
+    reviewers: list[Reviewer] = Field(default_factory=list, max_length=MAX_REVIEWERS)  # extra reviewers that run in parallel with the main one; the score is their average
+    min_score: float = Field(default=0.0, ge=0, le=10)  # 0 = off. Otherwise a draft does not pass while ANY reviewer's own total is below it (an average hides one harsh reviewer)
+
+    @field_validator("reviewers")
+    @classmethod
+    def _unique_reviewers(cls, v: list[Reviewer]) -> list[Reviewer]:
+        if len({r.id for r in v}) != len(v):
+            raise ValueError("reviewer ids must be unique")
+        return v
 
     @field_validator("rubric")
     @classmethod

@@ -30,7 +30,7 @@ def start(client, **overrides):
 
 
 def test_page_and_workflows(client):
-    assert client.get("/ops").status_code == 200
+    assert client.get("/v2/history").status_code == 200
     assert "cover_letter" in client.get("/api/workflows").json()
 
 

@@ -1,0 +1,59 @@
+/* v2 폼형 화면(프로젝트·자료실·이력) 공통: 왼쪽 목록/오른쪽 상세 배치와 카드·폼·태그 부품. /v2/base.css 다음에 불러옴 */
+/* 아래 JS가 쓰는 옛 변수 이름을 v2 색에 연결 (JS의 인라인 스타일을 고치지 않으려고) */
+:root{--text:var(--ink);--muted:var(--ink-3);--panel:var(--surface);--panel2:var(--bg);--warn:var(--wait)}
+
+/* 본문: 왼쪽 새 프로젝트·목록 + 오른쪽 상세 */
+.main{position:relative;display:grid;grid-template-columns:var(--side,340px) minmax(0,1fr);min-width:0;min-height:0;height:100%}
+.side{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.side-h{display:flex;align-items:center;gap:10px;padding:20px 20px 12px}
+.side-h h1{margin:0;font-family:var(--serif);font-size:22px;font-weight:500;letter-spacing:-.02em;flex:1}
+.side-b{flex:1;overflow:auto;padding:0 14px 20px}
+.detail{overflow:auto;min-height:0;padding:24px 32px 80px}
+.detail>*{max-width:860px;margin-left:auto;margin-right:auto}
+.toast{position:absolute;right:20px;top:14px;z-index:5;max-width:min(520px,60%);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:6px 12px;font-size:13px;box-shadow:0 6px 20px rgba(20,20,19,.08)}
+.toast:empty{display:none}
+
+/* 카드·폼 */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+.card h2{font-family:var(--serif);font-weight:500;letter-spacing:-.02em}
+.card h3{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--ink-3)}
+label{display:block;font-size:12px;color:var(--ink-3);margin:8px 0 2px}
+input,textarea,select{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 9px}
+textarea{resize:vertical;min-height:64px}
+button{background:var(--accent);color:#fff;border-radius:8px;padding:6px 14px;font-weight:600}
+button:hover{background:var(--accent-hover)}
+button.ghost{background:var(--surface);color:var(--ink);border:1px solid var(--line)}
+button.ghost:hover{border-color:var(--ink-3)}
+button.bad{background:var(--bad)} button.ok{background:var(--ok)} button.warn{background:var(--wait)} button:disabled{opacity:.5;cursor:default}
+button.sm{padding:2px 10px;font-size:12px}
+.muted{color:var(--ink-3)} .err{color:var(--bad)} .okmsg{color:var(--ok);font-weight:600}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.pj{padding:8px 10px;border-radius:10px;cursor:pointer;border:1px solid transparent}
+.pj:hover{background:var(--line-2)} .pj.sel{background:var(--surface);border-color:var(--line);box-shadow:0 0 0 1px var(--line)}
+.pj small{display:block;color:var(--ink-3)}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:0 8px;font-size:11px;font-weight:600;color:var(--ink-3);margin-left:4px;background:var(--bg)}
+.tag.warn{border-color:#E5CFA3;color:var(--wait);background:var(--wait-bg)} .tag.ok{border-color:#C7DAC8;color:var(--ok);background:var(--ok-bg)}
+.rd{border-radius:10px;padding:8px 12px;margin-bottom:10px;font-size:13px}
+.rd.bad{border:1px solid #E9C5BE;background:var(--bad-bg)} .rd.warn{border:1px solid #E5CFA3;background:var(--wait-bg)} .rd.ok{border:1px solid #C7DAC8;background:var(--ok-bg)}
+.rd ul{margin:4px 0 0;padding-left:18px}
+.dl{border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:8px 0;background:var(--bg)}
+.dl-head{display:flex;gap:6px;align-items:center} .dl-head .sp{flex:1}
+.res{display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px dashed var(--line);font-size:13px}
+.res .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.res input[type=checkbox]{width:auto}
+.drop{border:2px dashed var(--dash);border-radius:12px;padding:16px 10px;text-align:center;color:var(--ink-3);cursor:pointer;margin-top:8px}
+.drop.over{border-color:var(--accent);background:var(--accent-bg);color:var(--ink)}
+.pend{border:1px solid #E5CFA3;border-radius:10px;padding:8px 10px;margin:8px 0;font-size:12px;background:var(--wait-bg)}
+.pend button{margin:4px 6px 0 0}
+.empty{color:var(--ink-3);padding:22vh 10px 0;text-align:center}
+.mrow{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-top:8px;background:var(--bg)} .mrow.gap{border-color:#E5CFA3;background:var(--wait-bg)} .mrow .ev{font-size:12px;margin-top:3px}
+.final{border:1px solid #C7DAC8;background:var(--ok-bg);border-radius:10px;padding:8px 12px;margin-top:8px} .ftext{white-space:pre-wrap;margin-top:4px;font-family:var(--serif);line-height:1.8}
+.unv{border:1px solid #E5CFA3;border-radius:10px;padding:8px 12px;margin:6px 0;font-size:12px;background:var(--wait-bg)}
+
+@media (max-width:900px){
+  html,body{overflow:auto}
+  .app{height:auto;min-height:100vh;overflow:visible}
+  .main{grid-template-columns:1fr;height:auto}
+  .side{border-right:0;border-bottom:1px solid var(--line)} .side-b{overflow:visible}
+  .detail{padding:20px 16px 80px;overflow:visible}
+}

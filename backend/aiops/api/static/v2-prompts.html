@@ -2,33 +2,33 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>프롬프트 작가</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Ops 프롬프트 작가</title>
 <link rel="icon" href="data:,">
+<script>if(window.parent!==window)document.documentElement.classList.add("embedded")</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="/v2/base.css">
+<link rel="stylesheet" href="/v2/forms.css">
 <style>
-:root{--bg:#0f1318;--panel:#171c23;--panel2:#1d232c;--line:#2a313c;--text:#e6e9ee;--muted:#8b95a5;--accent:#5aa9ff;--ok:#3ecf8e;--warn:#f5b84a;--bad:#ef6b6b}
-@media (prefers-color-scheme:light){:root{--bg:#f4f6f9;--panel:#fff;--panel2:#f0f3f7;--line:#d9dee6;--text:#1b2230;--muted:#667085;--accent:#1f6fd1;--ok:#14935b;--warn:#b7791f;--bad:#d03b3b}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,"Segoe UI","Malgun Gothic",sans-serif}
-button,input,textarea,select{font:inherit;color:inherit}
-main{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:14px;padding:14px}
-@media (max-width:900px){main{grid-template-columns:1fr}}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:14px}
-.card h3{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted)}
-label{display:block;font-size:12px;color:var(--muted);margin:8px 0 2px}
-input,textarea,select{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
-textarea{resize:vertical;min-height:90px}
-button{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:6px 14px;cursor:pointer;font-weight:600}
-button:disabled{opacity:.5;cursor:default}button.ok{background:var(--ok)}button.ghost{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
-.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.muted{color:var(--muted)}.err{color:var(--bad)}
-.tag{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:0 8px;font-size:11px;color:var(--muted);margin-left:4px}
-.unv{border:1px solid var(--warn);border-radius:8px;padding:8px 10px;margin:8px 0;font-size:12px;background:var(--panel2)}
+.main.pg{display:block;overflow:auto}
+.pgbar{display:flex;align-items:center;gap:12px;padding:20px 28px 12px}
+.pgbar h1{margin:0;font-family:var(--serif);font-size:22px;font-weight:500;letter-spacing:-.02em}
+.pgbar .sp{flex:1} .pgbar select{width:auto;max-width:420px;padding:4px 8px;font-size:13px} .pgbar a{color:var(--ink-3);font-size:13px} .pgbar a:hover{color:var(--ink)}
+.pgbody{padding:0 28px 80px;display:grid;gap:14px;align-items:start;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);}
+@media (max-width:900px){.pgbody{grid-template-columns:1fr}.pgbar,.pgbody{padding-left:16px;padding-right:16px}}
 .p{padding:6px 0;border-bottom:1px dashed var(--line);font-size:13px}
 </style>
 </head>
 <body>
-<main>
+<div class="app">
+  <nav class="rail" id="rail" aria-label="주 메뉴"></nav>
+  <script src="/v2/nav.js"></script>
+
+  <section class="main pg">
+    <div class="pgbar"><h1>프롬프트 작가</h1></div>
+    <div class="pgbody">
   <section>
     <div class="card"><h3>프롬프트 만들기 — 대충 쓴 글로</h3>
       <div class="muted" style="font-size:12px">하고 싶은 것을 대충 적으면 LLM이 에이전트용 프롬프트 본문을 다듬어 <b>제안</b>합니다. 제안은 저장되지 않고, 읽어 보고 고친 뒤 <b>새 버전으로 저장</b>해야 합니다.
@@ -58,7 +58,10 @@ button:disabled{opacity:.5;cursor:default}button.ok{background:var(--ok)}button.
     </div>
     <div class="card"><h3>내 프롬프트</h3><div id="plist" class="muted">불러오는 중…</div></div>
   </section>
-</main>
+    </div>
+  </section>
+</div>
+
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -126,7 +129,7 @@ $('#t-go').onclick = async () => {
     const st = (await call('GET', '/api/projects/' + pid)).settings, real = st.mode === 'hchat';
     if (real && !confirm(`실제 게이트웨이로 이 문항을 한 번 씁니다 (과금, 최대 $${st.budget_usd}). 시작할까요?`)) return;
     const r = await call('POST', `/api/projects/${pid}/deliverables/${did}/draft`, {confirm_real: real, prompt_refs: {[$('#t-role').value]: ref}});
-    $('#t-msg').innerHTML = `시작했습니다 (${esc(ref)}). 끝나면 <a href="/ops#${esc(r.run_id)}" target="_blank" style="color:var(--accent)">AI Ops에서 이 실행</a>을 열고, 이전 실행과 두 개를 체크해 <b>비교</b>하세요.`;
+    $('#t-msg').innerHTML = `시작했습니다 (${esc(ref)}). 끝나면 <a href="/v2/history#${esc(r.run_id)}" target="_blank" style="color:var(--accent)">AI Ops에서 이 실행</a>을 열고, 이전 실행과 두 개를 체크해 <b>비교</b>하세요.`;
   } catch (e) { $('#t-msg').className = 'err'; $('#t-msg').textContent = e.message; }
 };
 addEventListener('keydown', e => {  // shown in a popup of another page: forward Esc so that page can close it

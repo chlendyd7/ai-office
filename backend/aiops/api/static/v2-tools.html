@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Ops 에이전트·도구</title>
+<link rel="icon" href="data:,">
+<script>if(window.parent!==window)document.documentElement.classList.add("embedded")</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="/v2/base.css">
+<link rel="stylesheet" href="/v2/forms.css">
+<style>
+.modal{position:fixed;inset:0;z-index:50;background:rgba(20,20,19,.45);display:flex;align-items:flex-start;justify-content:center;padding:6vh 12px}
+.modal[hidden]{display:none}
+.mbox{background:var(--bg);border:1px solid var(--line);border-radius:14px;width:min(760px,100%);max-height:88vh;display:flex;flex-direction:column;overflow:hidden;resize:both;min-width:360px;min-height:240px;max-width:100%}
+.mhead{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--surface);border-bottom:1px solid var(--line)}
+.mhead .sp{flex:1} .mbody{padding:14px;overflow:auto}
+:root{--side:340px}
+.search{padding:0 14px 8px}
+.search input{width:100%}
+.grp{font-size:11px;font-weight:700;letter-spacing:.04em;color:var(--ink-3);padding:14px 12px 4px;display:flex;align-items:center;gap:8px}
+.grp .sp{flex:1}
+.grp button{padding:1px 9px;font-size:11px}
+.more{display:block;width:100%;text-align:center;background:none;color:var(--ink-3);font-size:12px;font-weight:600;padding:6px;margin:2px 0 0;border-radius:8px}
+.more:hover{background:var(--line-2);color:var(--ink)}
+.it{padding:8px 12px;border-radius:10px;cursor:pointer;border:1px solid transparent;display:flex;gap:10px;align-items:flex-start}
+.it:hover{background:var(--line-2)} .it.sel{background:var(--surface);border-color:var(--line);box-shadow:0 0 0 1px var(--line)}
+.it .dot{margin-top:7px}
+.it small{display:block;color:var(--ink-3);font-size:12px}
+.kv{display:grid;grid-template-columns:110px minmax(0,1fr);gap:4px 14px;margin:0;font-size:13px}
+.kv dt{color:var(--ink-3)} .kv dd{margin:0}
+.kv code{font:12px ui-monospace,Consolas,monospace;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:0 6px}
+.lead{margin:0 0 12px;color:var(--ink-2)}
+table.acc{width:100%;border-collapse:collapse;font-size:13px}
+table.acc th{font-size:12px;font-weight:600;color:var(--ink-3);text-align:left;padding:4px 8px}
+table.acc td{border-top:1px solid var(--line-2);padding:7px 8px;vertical-align:middle}
+table.acc td.c,table.acc th.c{text-align:center;width:120px}
+table.acc input[type=checkbox],.tl input[type=checkbox]{width:auto;accent-color:var(--accent)}
+table.acc tr.dirty td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+table.acc td.ex{background:var(--accent-bg)}
+.hint{font-size:12px;color:var(--ink-3);margin:8px 0 0}
+.pill{display:inline-block;border-radius:999px;padding:0 9px;font-size:11px;font-weight:600;border:1px solid var(--line);background:var(--bg);color:var(--ink-3);margin-right:4px}
+.pill.ok{border-color:#C7DAC8;background:var(--ok-bg);color:var(--ok)} .pill.bad{border-color:#E9C5BE;background:var(--bad-bg);color:var(--bad)} .pill.acc{border-color:#E8C9BD;background:var(--accent-bg);color:var(--accent-ink)}
+.tl label{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:13px;color:var(--ink)}
+.tl label.off{color:var(--ink-3)}
+.actions{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
+details.pr{border:1px solid var(--line);border-radius:10px;background:var(--bg);margin-top:6px}
+details.pr>summary{cursor:pointer;padding:8px 12px;font-size:13px;font-weight:600}
+details.pr pre{margin:0;padding:4px 14px 12px;white-space:pre-wrap;word-break:break-word;font:12.5px/1.7 ui-monospace,Consolas,monospace;color:var(--ink-2);max-height:360px;overflow:auto}
+.sf{display:grid;grid-template-columns:130px minmax(0,1fr) auto;gap:6px 10px;align-items:center;margin:8px 0}
+.sf label{margin:0}
+.sf .def{font-size:12px;color:var(--ink-3)}
+.sf.wide{grid-template-columns:130px minmax(0,1fr)}
+.sf.wide textarea{min-height:80px}
+.none{color:var(--ink-3);font-size:13px;padding:6px 12px}
+.rn{display:flex;gap:8px;align-items:center;margin:0 0 6px} .rn input{flex:1;font-size:20px;font-weight:600;font-family:inherit}
+.coach{border:1px solid #E8C9BD;background:var(--accent-bg);border-radius:12px;padding:10px 14px;margin:12px 0}
+.coach h4{margin:0 0 6px;font-size:13px;display:flex;align-items:center;gap:8px}
+.coach h4 .sp{flex:1}
+.coach h4 select{width:auto;padding:1px 6px;font-size:12px}
+.thread{max-height:320px;overflow:auto;display:flex;flex-direction:column;gap:6px;margin:6px 0}
+.thread .hint0{color:var(--ink-3);font-size:12px;padding:2px 2px 4px}
+.msg{max-width:90%;padding:7px 11px;border-radius:12px;font-size:13px;line-height:1.65;white-space:pre-wrap;word-break:break-word}
+.msg.user{align-self:flex-end;background:#F3D9C9}
+.msg.coach{align-self:flex-start;background:var(--surface);border:1px solid var(--line)}
+.msg.coach.err{border-color:#E9C5BE;background:var(--bad-bg)}
+.msg .box{background:var(--bg,#fff);border:1px solid var(--line);border-radius:10px;padding:6px 10px;margin:6px 0 0;white-space:normal}
+.msg .box pre{white-space:pre-wrap;word-break:break-word;margin:4px 0;font:inherit;line-height:1.6}
+.msg .box.bad{border-color:#E9C5BE;background:var(--bad-bg)}
+.msg .why{color:var(--ink-3);font-size:12px}
+.say{display:flex;gap:8px;align-items:flex-end}
+.say textarea{flex:1;min-height:42px;max-height:120px;resize:vertical}
+.coach .bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.coach details{margin-top:6px;font-size:12px} .coach details textarea{min-height:60px;margin-top:4px}
+.cout{margin-top:10px;font-size:13px}
+.cout .box{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:6px 0}
+.cout .box.warn{border-color:#E5CFA3;background:var(--wait-bg)} .cout .box.bad{border-color:#E9C5BE;background:var(--bad-bg)}
+.cout q{quotes:none;font-weight:600} .cout q::before{content:'“'} .cout q::after{content:'”'}
+.cout pre{white-space:pre-wrap;word-break:break-word;margin:4px 0;font:inherit;line-height:1.7}
+.cout .hl{background:#F3D9C9;border-radius:3px;padding:0 3px}
+.cout .why{color:var(--ink-3)}
+</style>
+</head>
+<body>
+<div id="fb-modal" class="modal" hidden><div class="mbox" role="dialog" aria-label="에이전트 피드백"><div class="mhead"><b>에이전트 피드백</b><span class="sp"></span><span class="muted" style="font-size:12px">지침에 반영할지는 직접 고르세요</span><button class="ghost sm" id="fb-close" type="button">닫기 (Esc)</button></div><div id="fb-body" class="mbody"></div></div></div>
+<div class="app">
+  <nav class="rail" id="rail" aria-label="주 메뉴"></nav>
+  <script src="/v2/nav.js"></script>
+
+  <section class="main">
+    <div id="toast" class="toast" role="status"></div>
+    <aside class="side" aria-label="에이전트와 도구 목록">
+      <div class="side-h"><h1>에이전트·도구</h1></div>
+      <div class="search"><input id="q" type="search" placeholder="에이전트·도구 검색 (이름, 하는 일, 도구)" aria-label="에이전트와 도구 검색" autocomplete="off"></div>
+      <div class="side-b">
+        <div class="grp">에이전트 <span id="n-agents" class="muted"></span><span class="sp"></span><button class="ghost" id="new-agent" type="button">+ 추가</button></div>
+        <div id="agents"></div>
+        <div class="grp">도구 <span id="n-tools" class="muted"></span></div>
+        <div id="list"></div>
+        <div class="card" style="margin-top:14px"><h3>MCP</h3>
+          <div id="mcp" class="muted" style="font-size:13px"></div>
+        </div>
+      </div>
+    </aside>
+    <section class="detail">
+      <div id="empty" class="empty">왼쪽에서 에이전트나 도구를 고르세요.</div>
+      <div id="view" hidden></div>
+      <div id="err" class="err" style="font-size:12px;margin-top:4px"></div>
+    </section>
+  </section>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function call(method, path, body) {
+  const r = await fetch(path, {method, headers: {'content-type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail || r.status));
+  return j;
+}
+const LIMIT = 5;  // how many of each list show until "더 보기"
+let tools = [], toolInfo = {}, agents = [], mcp = {}, projects = [], sel = {type: '', key: ''}, creating = false, toastTimer = 0, query = '';
+let open = {agents: false, tools: false, tagents: false, tprojects: false}, detail = {};
+const KIND = {builtin: '기본 에이전트', step: '단계(코드가 실행)', custom: '내가 추가'};
+const ROLE = {critic: '점검', writer: '작성자', reviewer: '리뷰어'};  // an added agent is one of these: a critic sits in the loop, a writer and a reviewer are chosen for a project
+const ROLE_HELP = {critic: '글을 읽고 고칠 점을 말하는 에이전트입니다. 루프에 넣어 씁니다.',
+  writer: '글을 쓰는 작성자입니다. 말투·구성·강조점을 지침으로 정하고, 프로젝트마다 “에이전트 고르기”에서 하나를 고릅니다. 근거 자료의 사실만 쓰는 규칙과 수치 검사는 그대로입니다.',
+  reviewer: '글을 심사하는 리뷰어입니다. 무엇을 더 엄하게 볼지 지침으로 정하고, 프로젝트마다 “에이전트 고르기”에서 하나를 고릅니다. 평가 기준과 통과 점수, 코드 검사는 그대로입니다.'};
+const kindOf = a => a.kind === 'custom' ? `내가 추가 · ${ROLE[a.role] || '점검'}` : KIND[a.kind];
+let newRole = 'critic';
+const SET = {model: '모델', budget_usd: '호출 예산 (USD)', searches: '검색 횟수 상한', guidance: '추가 지침'};
+const toast = (t, bad) => { const el = $('#toast'); el.textContent = t || ''; el.className = 'toast' + (bad ? ' err' : ''); clearTimeout(toastTimer); if (t) toastTimer = setTimeout(() => { el.textContent = ''; }, 4000); };
+const keyPill = t => t.key_set === null ? '<span class="pill">키 필요 없음</span>' : t.key_set ? '<span class="pill ok">키 설정됨</span>' : '<span class="pill bad">키 없음</span>';
+const useLine = u => u.count ? `${Number(u.count).toLocaleString()}${esc(u.unit)}${u.cost_usd ? ` · $${u.cost_usd.toFixed(4)}` : ''} <span class="muted">· 마지막 ${esc(String(u.last).slice(0, 16).replace('T', ' '))}</span>` : '<span class="muted">아직 안 씀</span>';
+const toolLabel = k => (tools.find(t => t.key === k) || {label: k}).label;
+const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+
+/* a list that shows its first five, the one that is open, and a way to see the rest */
+function limited(items, key, isSel) {
+  if (query || open[key] || items.length <= LIMIT) return {shown: items, more: 0, fold: open[key] && !query && items.length > LIMIT};
+  const head = items.slice(0, LIMIT), extra = items.slice(LIMIT).find(isSel);
+  return {shown: extra ? [...head, extra] : head, more: items.length - head.length - (extra ? 1 : 0), fold: false};
+}
+const moreBtn = (key, l) => l.more ? `<button class="more" data-more="${key}" type="button">더 보기 (${l.more})</button>` : l.fold ? `<button class="more" data-more="${key}" type="button">줄이기</button>` : '';
+let models = [];  // the models with a verified price: the ones to choose from
+const modelSelect = (attrs, value) => `<select ${attrs}>${(models.includes(value) ? models : [value, ...models]).map(m => `<option value="${esc(m)}"${m === value ? ' selected' : ''}>${esc(m)}${models.includes(m) ? '' : ' (목록에 없음)'}</option>`).join('')}</select>`;
+const hit = (q, ...texts) => !q || texts.some(t => String(t || '').toLowerCase().includes(q));
+
+async function load() {
+  const [reg, view, plist, price] = await Promise.all([call('GET', '/api/agent-registry'), call('GET', '/api/tools'), call('GET', '/api/projects'), call('GET', '/api/pricing').catch(() => ({}))]);
+  models = Object.keys(price.models || {});
+  tools = reg.tools; agents = reg.agents; mcp = view.mcp; toolInfo = Object.fromEntries(view.tools.map(t => [t.key, t]));
+  const old = Object.fromEntries(projects.map(p => [p.id, p.draft]));
+  projects = await Promise.all(plist.map(async p => { const v = await call('GET', `/api/projects/${p.id}/tools`); return {id: p.id, title: p.title, access: v.access, overrides: v.overrides || {}, draft: old[p.id] || null}; }));
+  detail = {};
+  if (!creating && !(sel.type === 'agent' && agents.some(a => a.key === sel.key)) && !(sel.type === 'tool' && tools.some(t => t.key === sel.key))) sel = agents.length ? {type: 'agent', key: agents[0].key} : {type: '', key: ''};
+  await render();
+}
+async function ensureDetail(key) { if (!detail[key]) { try { detail[key] = await call('GET', `/api/agent-registry/${encodeURIComponent(key)}`); } catch (e) { detail[key] = {prompt: '', prompt_note: ''}; } } return detail[key]; }
+
+async function render() {
+  const q = query.trim().toLowerCase();
+  const ags = agents.filter(a => hit(q, a.label, a.desc, a.reads, a.writes, kindOf(a), ...a.tools.map(toolLabel)));
+  const tls = tools.filter(t => hit(q, t.label, (toolInfo[t.key] || {}).summary, ...agents.filter(a => a.can_use.includes(t.key)).map(a => a.label)));
+  const la = limited(ags, 'agents', a => !creating && sel.type === 'agent' && sel.key === a.key), lt = limited(tls, 'tools', t => !creating && sel.type === 'tool' && sel.key === t.key);
+  $('#n-agents').textContent = `(${ags.length}${q ? ` / ${agents.length}` : ''})`; $('#n-tools').textContent = `(${tls.length}${q ? ` / ${tools.length}` : ''})`;
+  $('#agents').innerHTML = la.shown.map(a => `<div class="it ${!creating && sel.type === 'agent' && sel.key === a.key ? 'sel' : ''}" data-a="${esc(a.key)}"><span class="dot ${a.tools.length ? 'ok' : 'idle'}"></span>
+    <div><b>${esc(a.label)}</b> <span class="pill ${a.kind === 'custom' ? 'acc' : ''}">${esc(kindOf(a))}</span><small>${esc(a.desc ? a.desc.split(/(?<=\.)\s/)[0] : '')}</small></div></div>`).join('') + (ags.length ? moreBtn('agents', la) : '<div class="none">맞는 에이전트가 없습니다.</div>');
+  $('#list').innerHTML = lt.shown.map(t => { const i = toolInfo[t.key] || {key_set: null, usage: {count: 0}, read_only: true};
+    return `<div class="it ${!creating && sel.type === 'tool' && sel.key === t.key ? 'sel' : ''}" data-k="${esc(t.key)}"><span class="dot ${i.key_set === false ? 'bad' : 'ok'}"></span>
+    <div><b>${esc(t.label)}</b> ${keyPill(i)}<small>${i.read_only ? '읽기 전용' : '쓰기 가능'} · ${useLine(i.usage)}</small></div></div>`; }).join('') + (tls.length ? moreBtn('tools', lt) : '<div class="none">맞는 도구가 없습니다.</div>');
+  $('#mcp').innerHTML = `<span class="pill">${mcp.state === 'not_connected' ? '연결 안 됨' : esc(mcp.state)}</span> ${esc(mcp.note)}`;
+  const v = $('#view');
+  if (creating) { $('#empty').hidden = true; v.hidden = false; v.innerHTML = createForm(); return; }
+  const a = sel.type === 'agent' ? agents.find(x => x.key === sel.key) : null, t = sel.type === 'tool' ? tools.find(x => x.key === sel.key) : null;
+  $('#empty').hidden = !!(a || t); v.hidden = !(a || t);
+  if (a) { const d = await ensureDetail(a.key); if (sel.key === a.key && !creating) v.innerHTML = agentView(a, d); }
+  else if (t) v.innerHTML = toolView(t);
+}
+
+/* ---------- an agent ---------- */
+function toolBoxes(a, draftTools) {
+  if (!a.can_use.length) return '<p class="muted" style="margin:0">이 에이전트는 도구를 쓰지 않습니다 (글을 읽고 쓰기만 합니다).</p>';
+  return `<div class="tl">${a.can_use.map(k => { const t = tools.find(x => x.key === k) || {label: k, configurable: true};
+    return `<label class="${t.configurable ? '' : 'off'}"><input type="checkbox" data-tool="${esc(k)}" ${draftTools.includes(k) ? 'checked' : ''}${t.configurable ? '' : ' disabled'}> ${esc(t.label)} <span class="muted">${esc((toolInfo[k] || {}).cost || '')}</span></label>`; }).join('')}</div>`;
+}
+function settingsForm(a) {
+  const keys = Object.keys(a.settings || {});
+  if (!keys.length) return '<p class="muted" style="margin:0">이 에이전트는 모델이나 예산을 따로 정하지 않습니다 (코드가 고정해서 실행합니다).</p>';
+  const lab = k => (a.key === 'writer' && k === 'budget_usd') ? '문항 하나 예산 (USD, 루프 전체)' : SET[k];
+  return keys.map(k => { const s = a.settings[k], wide = k === 'guidance';
+    const input = wide ? `<textarea data-set="${k}" placeholder="비우면 없음">${esc(s.value)}</textarea>` : k === 'model' ? modelSelect(`data-set="model"`, s.value) : `<input data-set="${k}" ${k === 'budget_usd' ? 'type="number" step="0.01" min="0.005"' : k === 'searches' ? 'type="number" step="1" min="1" max="5"' : ''} value="${esc(s.value)}" data-orig="${esc(s.value)}">`;
+    const reset = `${s.own ? `<button class="ghost sm" data-reset="${k}" type="button" title="코드 기본값으로">기본으로</button>` : ''}`;
+    return wide ? `<div class="sf wide"><label>${lab(k)}${s.own ? ' <span class="pill acc">내가 정함</span>' : ''}</label>${input}</div>${s.own ? `<div class="actions" style="margin:-2px 0 4px 140px">${reset}</div>` : ''}`
+      : `<div class="sf"><label>${lab(k)}${s.own ? ' <span class="pill acc">내가 정함</span>' : ''}</label>${input}<span class="def">${s.own ? `기본 ${esc(s.default)} ${reset}` : '기본값'}</span></div>`; }).join('');
+}
+function agentView(a, d) {
+  const custom = a.kind === 'custom';
+  let h = `<div class="card" data-agent="${esc(a.key)}">${custom
+    ? `<div class="rn"><input id="rn-label" value="${esc(a.label)}" maxlength="30" aria-label="에이전트 이름"><button class="sm" data-rename type="button">이름 바꾸기</button></div>`
+    : `<h2 style="margin:0 0 4px;font-size:20px">${esc(a.label)}</h2>`}
+    <p class="lead"><span class="pill ${custom ? 'acc' : ''}">${esc(kindOf(a))}</span>${a.stage ? esc(a.stage) : ''}${custom ? ` · 모델 ${esc(a.model)}` : ''}</p>
+    <p style="margin:0 0 10px">${esc(a.desc)}</p>
+    <dl class="kv"><dt>받는 것</dt><dd>${esc(a.reads)}</dd><dt>내는 것</dt><dd>${esc(a.writes)}</dd></dl></div>`;
+  if (a.has_prompt || d.prompt) {
+    h += `<div class="card"><h3>프롬프트 (이 에이전트가 일하는 규칙)</h3>${d.prompt_note ? `<p class="hint" style="margin:0 0 6px">${esc(d.prompt_note)}</p>` : ''}
+      <details class="pr" open><summary>${custom ? '지침과 고정 규칙' : '내장 프롬프트'}</summary><pre>${esc(d.prompt)}</pre></details></div>`;
+  }
+  if (!custom) {
+    h += `<div class="card" data-agent="${esc(a.key)}"><h3>설정 (모든 프로젝트에 적용 · 프로젝트가 따로 정하면 그쪽이 우선)</h3>${settingsForm(a)}
+      ${Object.keys(a.settings || {}).length ? '<div class="actions"><button data-save-settings>저장</button></div>' : ''}</div>`;
+  }
+  h += `<div class="card" data-agent="${esc(a.key)}"><h3>쓸 수 있는 도구 (모든 프로젝트에 적용)</h3>${toolBoxes(a, a.tools)}
+    ${a.can_use.length ? '<div class="actions"><button data-save-tools disabled>저장</button><span class="muted" style="font-size:12px">프로젝트가 따로 정한 예외는 도구 화면의 "프로젝트 예외"에서 봅니다.</span></div>' : ''}</div>`;
+  if (custom) {
+    h += `<div class="card" data-agent="${esc(a.key)}"><h3>수정</h3>${agentFields(a)}<div class="actions"><button data-save-agent>저장</button><button class="ghost" data-del-agent>삭제</button></div>
+      <p class="hint">${a.role === 'critic' || !a.role
+        ? `${a.used_by.length ? `이 에이전트를 루프에서 쓰는 프로젝트: ${esc(a.used_by.join(', '))} — 쓰는 동안은 삭제할 수 없습니다. ` : '아직 어떤 프로젝트의 루프도 쓰지 않습니다. '}루프에서 쓰려면 프로젝트의 “에이전트 고르기” 화면에서 넣거나, 프로젝트 설정의 <code>loop</code>에 <code>agent:${esc(a.key)}</code>를 넣습니다.`
+        : `${a.used_by.length ? `이 ${ROLE[a.role]}를 고른 프로젝트: ${esc(a.used_by.join(', '))} — 쓰는 동안은 삭제할 수 없습니다. ` : `아직 어떤 프로젝트도 이 ${ROLE[a.role]}를 고르지 않았습니다. `}프로젝트의 “에이전트 고르기” 화면에서 고릅니다.`}</p></div>`;
+  }
+  return h;
+}
+function coachBlock(isNew, role) {
+  return `<div class="coach" data-coach-box><div class="bar" style="margin:0;align-items:center"><button data-make type="button">프롬프트 만들기</button><button class="ghost" data-fb type="button">피드백 받기</button>
+      <span class="muted" style="font-size:12px">이름·초안 지침·에이전트 선택으로 지침을 쓰고(프롬프트 만들기), 점검 의견을 보고(피드백 받기), 마음에 들 때까지 반복하세요. 실제 모델 호출 · 한 번에 보통 몇 센트</span></div>
+    <div id="c-out" class="cout"></div></div>`;
+}
+function agentFields(a) {
+  const x = a || {label: '', guidance: '', model: 'claude-haiku-4-5', budget_usd: 0.05, tools: []};
+  const roleSel = a ? '' : `<div><label>에이전트 선택</label><select id="f-role" aria-label="에이전트 종류">${Object.entries(ROLE).map(([k, l]) => `<option value="${k}" ${newRole === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
+  return `<label>이름</label><input id="f-label" value="${esc(x.label)}" maxlength="30" placeholder="예: 면접관 시점">
+    <div class="row">${roleSel}<div><label>모델 선택</label>${modelSelect('id="f-model"', x.model)}</div></div>
+    <label>지침 (이 에이전트가 글을 읽고 무엇을 볼지 — 직접 쓰거나, 아래 버튼으로 AI 도움을 받으세요)</label><textarea id="f-guidance" style="min-height:140px" placeholder="예: 면접관이 되물을 만한 곳을 찾는다">${esc(x.guidance)}</textarea>
+    ${coachBlock(!a, a ? a.role : newRole)}`;
+}
+function createForm() {
+  const web = tools.filter(t => t.for_custom);
+  return `<div class="card" data-new><h2 style="margin:0 0 4px;font-size:20px">새 에이전트</h2><p class="lead">${esc(ROLE_HELP[newRole])}</p>${agentFields(null)}
+    ${newRole !== 'critic' ? '' : '<label>쓸 수 있는 도구</label>'}<div class="tl" ${newRole !== 'critic' ? 'hidden' : ''}>${web.length ? web.map(t => `<label><input type="checkbox" data-new-tool="${esc(t.key)}"> ${esc(t.label)} <span class="muted">${esc((toolInfo[t.key] || {}).cost || '')}</span></label>`).join('') : '<span class="muted">추가 에이전트가 쓸 수 있는 도구가 없습니다.</span>'}</div>
+    <div class="actions"><button data-create>만들기</button><button class="ghost" data-cancel>취소</button></div></div>`;
+}
+
+/* ---------- a tool ---------- */
+function toolView(t) {
+  const i = toolInfo[t.key] || {consumers: [], hosts: [], usage: {count: 0}, cost: '', summary: '', kind: 'builtin', read_only: true, key_set: null, key_env: ''};
+  const cols = agents.filter(a => a.can_use.includes(t.key));
+  const lc = limited(cols, 'tagents', () => false), colsShown = lc.shown;
+  const lp = limited(projects, 'tprojects', () => false);
+  let h = `<div class="card"><h2 style="margin:0 0 4px;font-size:20px">${esc(t.label)}</h2><p class="lead">${esc(i.summary)}</p>
+    <dl class="kv"><dt>종류</dt><dd>${esc(i.kind === 'builtin' ? '내장 도구' : 'MCP 서버')}${i.read_only ? ' · 읽기 전용' : ' · <span class="err">쓰기 가능</span>'}${t.configurable ? '' : ' · 항상 켜짐'}</dd>
+    <dt>키</dt><dd>${keyPill(i)}${i.key_env ? ` <code>${esc(i.key_env)}</code>` : ''} <span class="muted">(값은 보여 주지 않습니다)</span></dd>
+    <dt>접속 대상</dt><dd>${esc((i.hosts || []).join(', '))}</dd><dt>비용</dt><dd>${esc(i.cost)}</dd><dt>지금까지</dt><dd>${useLine(i.usage)}</dd></dl></div>`;
+  h += `<div class="card"><h3>어느 에이전트가 쓰나 (모든 프로젝트에 적용)</h3><table class="acc"><tr><th>에이전트</th><th class="c">쓸 수 있음</th></tr>${colsShown.map(a => `<tr data-ag="${esc(a.key)}"><td>${esc(a.label)} <span class="muted" style="font-size:12px">${esc(KIND[a.kind])}</span></td>
+    <td class="c"><input type="checkbox" data-agtool ${a.tools.includes(t.key) ? 'checked' : ''}${t.configurable ? '' : ' disabled'} aria-label="${esc(a.label)}"></td></tr>`).join('') || '<tr><td colspan="2" class="muted">이 도구를 쓰는 에이전트가 없습니다.</td></tr>'}</table>${moreBtn('tagents', lc)}
+    ${t.configurable ? '<p class="hint">체크를 바꾸면 바로 저장됩니다.</p>' : '<p class="hint">항상 켜짐: 이 도구 없이는 시스템이 일을 못 하므로 끌 수 없습니다.</p>'}</div>`;
+  h += `<div class="card"><h3>프로젝트 예외 (그 프로젝트에서만 다르게)</h3>`;
+  if (!cols.length) h += '<p class="muted" style="margin:0">쓰는 에이전트가 없습니다.</p>';
+  else {
+    h += `<table class="acc"><tr><th>프로젝트</th>${colsShown.map(a => `<th class="c">${esc(a.label)}</th>`).join('')}<th></th></tr>`;
+    h += lp.shown.length ? lp.shown.map(p => { const cur = p.draft || p.access, dirty = !!p.draft;
+      return `<tr data-p="${esc(p.id)}" class="${dirty ? 'dirty' : ''}"><td>${esc(p.title)}</td>${colsShown.map(a => { const isEx = (p.draft ? !same(p.draft[a.key] || [], a.tools) : a.key in p.overrides);
+        return `<td class="c ${isEx ? 'ex' : ''}" title="${isEx ? '이 프로젝트의 예외' : '전역 설정을 따름'}"><input type="checkbox" data-c="${esc(a.key)}" ${(cur[a.key] || []).includes(t.key) ? 'checked' : ''}${t.configurable ? '' : ' disabled'} aria-label="${esc(p.title)} ${esc(a.label)}"></td>`; }).join('')}
+        <td class="c">${t.configurable ? `<button class="sm ${dirty ? '' : 'ghost'}" data-save ${dirty ? '' : 'disabled'}>저장</button>` : ''}</td></tr>`; }).join('')
+      : `<tr><td colspan="${colsShown.length + 2}" class="muted">프로젝트가 없습니다.</td></tr>`;
+    h += `</table>${moreBtn('tprojects', lp)}<p class="hint">칸이 <span class="pill acc">진하게</span> 보이면 그 프로젝트만의 예외이고, 아니면 위의 전역 설정을 따릅니다. 전역 설정과 같게 되돌리면 예외가 사라집니다.</p>`;
+  }
+  return h + '</div>';
+}
+
+/* ---------- the coach: it proposes, nothing is saved until a button says so ---------- */
+const store = {get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* not remembered */ } }};
+function currentTools() { return [...document.querySelectorAll('input[data-new-tool]:checked, input[data-tool]:checked')].map(i => i.dataset.newTool || i.dataset.tool); }
+function lintBox(lint) { return lint.length ? `<div class="box warn"><b>코드가 찾은 문제</b>${lint.map(f => `<div>• ${esc(f.label)}${f.match ? ` <q class="hl">${esc(f.match)}</q>` : ''} <span class="why">${esc(f.hint)}</span></div>`).join('')}</div>` : '<div class="box"><b>코드 점검</b> 규칙과 부딪히는 표현을 찾지 못했습니다.</div>'; }
+function showCheck(o) {
+  let h = `${o.summary ? `<div class="box"><b>코치의 말</b> ${esc(o.summary)}</div>` : ''}${lintBox(o.lint)}`;
+  h += o.issues.length ? `<div class="box warn"><b>고치면 좋은 곳</b>${o.issues.map(i => `<div>• <span class="pill acc">${esc(i.label)}</span> <q>${esc(i.quote)}</q><div class="why">${esc(i.why)} → ${esc(i.fix)}</div></div>`).join('')}</div>` : '<div class="box"><b>코치</b> 지침에서 문제를 찾지 못했습니다.</div>';
+  if (o.improved) h += `<div class="box"><b>고친 지침 제안</b><pre>${esc(o.improved)}</pre><div class="actions"><button class="sm" data-apply-improved type="button">이 지침으로 바꾸기</button><span class="why">입력칸의 지침만 바뀝니다. 저장은 따로 누르세요.</span></div></div>`;
+  else if (o.dropped && o.dropped.improved) h += '<div class="box bad">코치가 낸 고친 지침이 규칙과 부딪혀서 보여 드리지 않았습니다. 위의 문제를 보고 직접 고쳐 보세요.</div>';
+  const sg = o.suggest || {};
+  if (sg.label || (sg.tools || []).length) h += `<div class="box"><b>이름·도구 제안</b> ${sg.label ? `이름 <q>${esc(sg.label)}</q>` : ''} ${(sg.tools || []).length ? `도구 ${esc(sg.tools.map(toolLabel).join(', '))}` : '도구 필요 없음'}<div class="why">${esc(sg.why || '')}</div>
+    <div class="actions"><button class="sm ghost" data-apply-suggest data-label="${esc(sg.label || '')}" data-tools="${esc((sg.tools || []).join(','))}" type="button">입력칸에 적용</button></div></div>`;
+  return h + `<div class="why">비용 약 $${Number(o.cost_usd || 0).toFixed(4)} (시험 호출은 추정치)</div>`;
+}
+async function consent() {  // a real call costs money: asked once
+  if (store.get('coachConsent') === 'yes') return true;
+  if (!confirm('실제로 부르면 게이트웨이를 쓰고 비용이 듭니다 (호출 한 번에 보통 몇 센트). 한 번 동의하면 다시 묻지 않습니다. 실제로 부를까요?')) return false;
+  store.set('coachConsent', 'yes'); return true;
+}
+const formState = () => ({label: ($('#f-label') || {}).value || '', guidance: ($('#f-guidance') || {}).value || '', tools: currentTools()});
+const formRole = () => { const r = $('#f-role'); if (r) return r.value; const a = agents.find(x => x.key === sel.key); return (a && a.role) || 'critic'; };
+let undoGuidance = '';
+async function makePrompt(btn) {  // name + draft + chosen kind -> the coach writes the instruction into the box; the old text can be taken back
+  const out = $('#c-out'), box = $('#f-guidance'), before = box.value, role = formRole();
+  if (!$('#f-label').value.trim() && !before.trim()) { out.innerHTML = '<div class="box bad">이름이나 초안 지침을 먼저 적어 주세요.</div>'; return; }
+  if (!await consent()) return;
+  const message = `이 에이전트의 종류는 "${ROLE[role]}"입니다 (${ROLE_HELP[role]}). 입력칸의 이름과 초안 지침을 바탕으로 에이전트 지침을 완성해 주세요. 초안의 뜻은 살리고 모자란 부분만 채우세요.`;
+  btn.disabled = true; out.innerHTML = '<div class="why">프롬프트를 만드는 중입니다…</div>';
+  try {
+    const o = await call('POST', '/api/agent-registry/coach/talk', {mode: 'hchat', confirm_real: true, message, history: [], ...formState()});
+    const p = o.proposal;
+    if (!p || !p.guidance) { out.innerHTML = `<div class="box bad">${esc(o.reply || '프롬프트를 만들지 못했습니다.')}${(o.refused || []).length ? ` (규칙과 부딪혀 버린 초안: ${esc(o.refused.join(', '))})` : ''}</div>`; return; }
+    undoGuidance = before; box.value = p.guidance;
+    if (p.label && !$('#f-label').value.trim()) $('#f-label').value = p.label;
+    out.innerHTML = `<div class="box"><b>프롬프트를 지침 칸에 넣었습니다</b>${p.why ? `<div class="why">${esc(p.why)}</div>` : ''}<div class="actions"><button class="sm ghost" data-undo-make type="button">이전 지침으로 되돌리기</button><span class="why">저장은 아직입니다 · 비용 약 $${Number(o.cost_usd || 0).toFixed(4)} · 이어서 피드백을 받아 보세요</span></div></div>`;
+  } catch (e) { out.innerHTML = `<div class="box bad">프롬프트를 만들지 못했습니다: ${esc(e.message)}</div>`; }
+  finally { btn.disabled = false; }
+}
+const fbModal = () => $('#fb-modal');
+function closeFb() { fbModal().hidden = true; }
+async function feedback(btn) {  // the coach's check, shown in a popup: what to fix, a changed instruction the person may take over (or not)
+  if (!$('#f-guidance').value.trim()) { $('#c-out').innerHTML = '<div class="box bad">지침을 먼저 적거나 “프롬프트 만들기”를 눌러 주세요.</div>'; return; }
+  if (!await consent()) return;
+  $('#fb-body').innerHTML = '<div class="why">피드백을 받는 중입니다…</div>'; fbModal().hidden = false; btn.disabled = true;
+  try {
+    const o = await call('POST', '/api/agent-registry/coach/check', {mode: 'hchat', confirm_real: true, ...formState()});
+    $('#fb-body').innerHTML = showCheck(o);
+  } catch (e) { $('#fb-body').innerHTML = `<div class="box bad">피드백을 받지 못했습니다: ${esc(e.message)}</div>`; }
+  finally { btn.disabled = false; }
+}
+
+/* ---------- events ---------- */
+$('#fb-close').onclick = closeFb;
+fbModal().addEventListener('mousedown', e => { if (e.target.id === 'fb-modal') closeFb(); });
+$('#fb-body').addEventListener('click', e => {  // the popup's own buttons: take the changed instruction (or the name/tools) over into the form; then the person may ask again
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.hasAttribute('data-apply-improved')) { $('#f-guidance').value = b.closest('.box').querySelector('pre').textContent; closeFb(); toast('입력칸의 지침을 바꿨습니다 (저장은 아직)'); }
+  else if (b.hasAttribute('data-apply-suggest')) {
+    if (b.dataset.label) $('#f-label').value = b.dataset.label;
+    const want = b.dataset.tools ? b.dataset.tools.split(',') : [];
+    document.querySelectorAll('input[data-new-tool]').forEach(i => { i.checked = want.includes(i.dataset.newTool); });
+    toast('입력칸에 적용했습니다 (저장은 아직)');
+  }
+});
+$('#q').addEventListener('input', e => { query = e.target.value; render(); });
+$('.side').addEventListener('click', e => { const b = e.target.closest('[data-more]'); if (b) { open[b.dataset.more] = !open[b.dataset.more]; render(); } });
+$('#agents').onclick = e => { const el = e.target.closest('.it'); if (el) { creating = false; sel = {type: 'agent', key: el.dataset.a}; $('#err').textContent = ''; render(); } };
+$('#list').onclick = e => { const el = e.target.closest('.it'); if (el) { creating = false; sel = {type: 'tool', key: el.dataset.k}; $('#err').textContent = ''; render(); } };
+$('#new-agent').onclick = () => { creating = true; newRole = 'critic'; $('#err').textContent = ''; render(); };
+
+$('#view').addEventListener('click', e => { const b = e.target.closest('[data-more]'); if (b) { open[b.dataset.more] = !open[b.dataset.more]; render(); } });
+$('#view').addEventListener('change', async e => {
+  if (e.target.id === 'f-role') {
+    const keep = ['label', 'guidance', 'model'].map(k => $('#f-' + k).value);
+    newRole = e.target.value; await render();
+    ['label', 'guidance', 'model'].forEach((k, i) => { $('#f-' + k).value = keep[i]; });
+    return;
+  }
+  const card = e.target.closest('[data-agent]');
+  if (card && e.target.dataset.tool !== undefined) card.querySelector('[data-save-tools]').disabled = false;
+  const row = e.target.closest('tr[data-ag]');  // a tool seen from its side: one agent's tool, saved at once
+  if (row && e.target.matches('[data-agtool]')) {
+    const a = agents.find(x => x.key === row.dataset.ag), k = sel.key;
+    const next = e.target.checked ? [...new Set([...a.tools, k])] : a.tools.filter(x => x !== k);
+    try { await call('PUT', `/api/agent-registry/${encodeURIComponent(a.key)}/tools`, {tools: next}); toast(`✓ ${a.label}: 저장했습니다`); $('#err').textContent = ''; await load(); }
+    catch (err) { $('#err').textContent = err.message; toast('저장하지 못했습니다', true); await load(); }
+    return;
+  }
+  const pr = e.target.closest('tr[data-p]');  // a project's exception
+  if (pr && e.target.dataset.c !== undefined) {
+    const p = projects.find(x => x.id === pr.dataset.p), k = sel.key, c = e.target.dataset.c;
+    const next = JSON.parse(JSON.stringify(p.draft || p.access));
+    next[c] = (next[c] || []).filter(x => x !== k); if (e.target.checked) next[c].push(k);
+    p.draft = Object.keys(next).every(a => same(next[a] || [], p.access[a] || [])) ? null : next;
+    render();
+  }
+});
+$('#view').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b || b.hasAttribute('data-more')) return;
+  if (b.hasAttribute('data-cancel')) { creating = false; render(); return; }
+  if (b.hasAttribute('data-make')) { makePrompt(b); return; }
+  if (b.hasAttribute('data-fb')) { feedback(b); return; }
+  if (b.hasAttribute('data-undo-make')) { $('#f-guidance').value = undoGuidance; $('#c-out').innerHTML = ''; toast('이전 지침으로 되돌렸습니다'); return; }
+  const card = b.closest('[data-agent]'), a = card ? agents.find(x => x.key === card.dataset.agent) : null;
+  try {
+    if (b.hasAttribute('data-save-tools')) {
+      const next = [...card.querySelectorAll('input[data-tool]:checked')].map(i => i.dataset.tool);
+      await call('PUT', `/api/agent-registry/${encodeURIComponent(a.key)}/tools`, {tools: next}); toast(`✓ ${a.label}: 저장했습니다`);
+    } else if (b.hasAttribute('data-save-settings')) {  // only what was changed is sent; an emptied instruction takes it back
+      const body = {};
+      for (const el of card.querySelectorAll('[data-set]')) {
+        const k = el.dataset.set, now = el.value, was = String((a.settings[k] || {}).value ?? '');
+        if (now === was) continue;
+        body[k] = k === 'budget_usd' ? parseFloat(now) : k === 'searches' ? parseInt(now, 10) : now;
+      }
+      if (!Object.keys(body).length) { toast('바꾼 것이 없습니다'); return; }
+      await call('PUT', `/api/agent-registry/${encodeURIComponent(a.key)}/settings`, body); toast(`✓ ${a.label}: 설정을 저장했습니다`);
+    } else if (b.hasAttribute('data-reset')) {
+      await call('PUT', `/api/agent-registry/${encodeURIComponent(a.key)}/settings`, {reset: [b.dataset.reset]}); toast(`✓ ${a.label}: 기본값으로 되돌렸습니다`);
+    } else if (b.hasAttribute('data-save-agent')) {
+      await call('PUT', `/api/agent-registry/custom/${encodeURIComponent(a.key)}`, {label: $('#f-label').value, guidance: $('#f-guidance').value, model: $('#f-model').value});
+      toast(`✓ ${$('#f-label').value}: 저장했습니다`);
+    } else if (b.hasAttribute('data-rename')) {  // the name alone: the rest of the agent stays as saved
+      const name = $('#rn-label').value; await call('PUT', `/api/agent-registry/custom/${encodeURIComponent(a.key)}`, {label: name});
+      toast(`✓ 이름을 "${name.trim()}"(으)로 바꿨습니다`);
+    } else if (b.hasAttribute('data-del-agent')) {
+      if (!confirm(`"${a.label}" 에이전트를 삭제할까요?`)) return;
+      await call('DELETE', `/api/agent-registry/custom/${encodeURIComponent(a.key)}`); toast('삭제했습니다'); sel = {type: '', key: ''};
+    } else if (b.hasAttribute('data-create')) {
+      const made = await call('POST', '/api/agent-registry/custom', {label: $('#f-label').value, guidance: $('#f-guidance').value, model: $('#f-model').value, role: newRole,
+        tools: newRole === 'critic' ? [...document.querySelectorAll('input[data-new-tool]:checked')].map(i => i.dataset.newTool) : []});
+      creating = false; sel = {type: 'agent', key: made.key}; toast(`✓ ${made.label}: 만들었습니다`);
+    } else if (b.hasAttribute('data-save')) {  // a project's exception: only what differs from the global choice is kept
+      const row = b.closest('tr[data-p]'), p = projects.find(x => x.id === row.dataset.p); if (!p || !p.draft) return;
+      const ex = {...p.overrides};
+      for (const ag of agents) { if (!(ag.key in p.draft)) continue; if (same(p.draft[ag.key], ag.tools)) delete ex[ag.key]; else ex[ag.key] = p.draft[ag.key]; }
+      await call('PUT', `/api/projects/${p.id}`, {settings: {tool_access: ex}}); p.draft = null; toast(`✓ ${p.title}: 저장했습니다`);
+    } else return;
+    $('#err').textContent = ''; await load();
+  } catch (err) { $('#err').textContent = err.message; toast('저장하지 못했습니다', true); }
+});
+addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !fbModal().hidden) { closeFb(); return; }
+  if (e.key === 'Escape' && window.parent !== window && !e.target.closest('textarea,input')) parent.postMessage({aiops: 'close'}, location.origin);
+});
+{ const m = /^#new-(critic|writer|reviewer)$/.exec(location.hash); if (m) { creating = true; newRole = m[1]; } }
+load().catch(e => { $('#err').textContent = e.message; });
+</script>
+</body>
+</html>

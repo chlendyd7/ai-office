@@ -23,6 +23,7 @@ from .tools import BY_KEY, CONSUMERS, can_use, check_access, default_access
 
 MODEL = "claude-haiku-4-5"
 MAX_CUSTOM = 20
+CUSTOM_BUDGET_USD = 1.0  # fixed per-call cap for an added agent (the project's own budget still bounds the spending)
 SETTING_KEYS = ("model", "budget_usd", "guidance", "searches")  # what a built-in agent can be set to, where it has the setting (the office says which)
 STEP_DESC = {  # the steps a program runs (no model decides when to call them)
     "company": ("DART 공시 API로 회사 정보·공시 목록·직원 수·재무·사업 내용을 가져와 적습니다. 모델 없이 코드가 하고 무료입니다.", "회사 이름", "공시 정보 (API가 준 그대로)"),
@@ -37,8 +38,17 @@ class AgentError(ValueError):
     """The change was refused; the message says why."""
 
 
-def custom_ids() -> set[str]:
-    return set(CURRENT.custom()) if CURRENT else set()
+ROLES = ("critic", "writer", "reviewer")
+ROLE_LABEL = {"critic": "점검", "writer": "작성자", "reviewer": "리뷰어"}
+
+
+def role_of(a: dict) -> str:
+    return a.get("role") or "critic"  # agents saved before roles existed are critics
+
+
+def custom_ids(role: str = "critic") -> set[str]:
+    """The ids of the added agents of one role. A loop names critics only (`agent:<id>`); a writer or a reviewer is chosen for the project, not put in a loop."""
+    return {k for k, a in CURRENT.custom().items() if role_of(a) == role} if CURRENT else set()
 
 
 class AgentRegistry:
@@ -120,7 +130,11 @@ class AgentRegistry:
             self._save(data)
         return clean
 
-    def _check_custom(self, label: str, guidance: str, model: str, tools: list, budget_usd: float) -> dict:
+    def _check_custom(self, label: str, guidance: str, model: str, tools: list, budget_usd: float, role: str = "critic") -> dict:
+        if role not in ROLES:
+            raise AgentError(f"역할은 {', '.join(ROLES)} 중 하나여야 합니다")
+        if role != "critic" and tools:
+            raise AgentError(f"{ROLE_LABEL[role]} 에이전트는 도구를 쓰지 않습니다")
         label, guidance, model = str(label or "").strip(), str(guidance or "").strip(), str(model or MODEL).strip()
         if not label or len(label) > 30:
             raise AgentError("이름은 1~30자여야 합니다")
@@ -128,12 +142,7 @@ class AgentRegistry:
             raise AgentError("지침은 1~4000자여야 합니다")
         if not re.fullmatch(r"[\w.\-]{1,60}", model):
             raise AgentError("모델 이름이 올바르지 않습니다")
-        try:
-            budget = float(budget_usd)
-        except (TypeError, ValueError):
-            raise AgentError("예산은 숫자여야 합니다")
-        if not 0.005 <= budget <= 1:
-            raise AgentError("예산은 $0.005~$1 사이여야 합니다")
+        budget = CUSTOM_BUDGET_USD  # no per-agent budget to set: `budget_usd` is accepted and ignored
         if not isinstance(tools, list):
             raise AgentError("tools는 목록이어야 합니다")
         for t in tools:
@@ -141,10 +150,10 @@ class AgentRegistry:
                 raise AgentError(f"알 수 없는 도구입니다: {t}")
             if t not in can_use("", custom=True):
                 raise AgentError(f"직접 추가한 에이전트는 {BY_KEY[t].label}을(를) 쓸 수 없습니다 (모델이 직접 부르는 도구만 가능: {', '.join(BY_KEY[k].label for k in can_use('', True))})")
-        return {"label": label, "guidance": guidance, "model": model, "tools": list(dict.fromkeys(tools)), "budget_usd": budget}
+        return {"label": label, "guidance": guidance, "model": model, "tools": list(dict.fromkeys(tools)), "budget_usd": budget, "role": role}
 
-    def add_custom(self, label: str, guidance: str, model: str = "", tools: list | None = None, budget_usd: float = 0.05) -> dict:
-        fields = self._check_custom(label, guidance, model, tools or [], budget_usd)
+    def add_custom(self, label: str, guidance: str, model: str = "", tools: list | None = None, budget_usd: float = 0.05, role: str = "critic") -> dict:
+        fields = self._check_custom(label, guidance, model, tools or [], budget_usd, role or "critic")
         with self._lock:
             data = self._load()
             if len(data["custom"]) >= MAX_CUSTOM:
@@ -163,7 +172,7 @@ class AgentRegistry:
             if cur is None:
                 raise KeyError(cid)
             merged = {**cur, **{k: v for k, v in changes.items() if v is not None}}
-            fields = self._check_custom(merged["label"], merged["guidance"], merged["model"], merged["tools"], merged["budget_usd"])
+            fields = self._check_custom(merged["label"], merged["guidance"], merged["model"], merged["tools"], merged["budget_usd"], role_of(cur))  # a role is not changed afterwards
             if any(a["label"] == fields["label"] for k, a in data["custom"].items() if k != cid):
                 raise AgentError(f"같은 이름의 에이전트가 이미 있습니다: {fields['label']}")
             data["custom"][cid] = {"id": cid, **fields}
@@ -185,7 +194,14 @@ class AgentRegistry:
     def loop_agent(self, cid: str, tool_ok=None) -> dict | None:
         """An added agent as a loop takes it: {id, label, guidance, model, tools}. `tool_ok(tool) -> bool`: the project's exception, applied to its tools."""
         a = self.custom().get(cid)
-        if a is None:
+        if a is None or role_of(a) != "critic":
             return None
         tools = [t for t in a.get("tools", []) if tool_ok is None or tool_ok(t)]
         return {"id": a["id"], "label": a["label"], "guidance": a["guidance"], "model": a["model"], "tools": tools}
+
+    def variant(self, cid: str, role: str) -> dict | None:
+        """A writer or a reviewer added by a person, as a run takes it: {id, label, guidance, model}; None when there is none of that role by that id."""
+        a = self.custom().get(cid)
+        if a is None or role_of(a) != role:
+            return None
+        return {"id": a["id"], "label": a["label"], "guidance": a["guidance"], "model": a["model"]}

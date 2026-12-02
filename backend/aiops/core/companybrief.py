@@ -17,6 +17,7 @@ also put into the project as its own resource, assembled by code from the checke
 from __future__ import annotations
 
 import hashlib
+import re
 
 from .config import Criterion, LLMConfig, RunConfig
 from .jsonx import extract_json
@@ -32,6 +33,7 @@ MAX_ITEMS = 8
 MIN_QUOTE = 8  # a shorter quotation proves nothing
 MAX_QUOTE = 400
 MAX_WEB_PASSAGES = 12
+EXCERPT_CHARS = 600  # how much of each source a record keeps for the screen (the model was given all of it)
 USES = ("지원동기", "입사 후 포부", "직무 역량", "조직·문화", "기타")
 WEB_GUIDANCE = "자기소개서에 쓸 회사 이야기를 찾는 중입니다. 지원 직무와 이어지는 사업·제품·기술·조직·문화에 대한 사실을 우선해서 조사하세요."
 
@@ -79,6 +81,13 @@ def sources_of(*, facts: str = "", business: dict | None = None, snippets: list[
 def prepare(company: str, role: str, jd: str, sources: list[dict], guidance: str = "") -> str:
     body = f"[지원 회사] {company}\n[지원 직무] {role}\n[공고]\n{jd[:6000] or '(공고 없음)'}\n\n[재료]\n" + "\n\n".join(f"[{s['id']}: {s['label']}]\n{s['text']}" for s in sources)
     return HEAD + guidance_block(guidance) + "\n" + body + "\n" + FORMAT
+
+
+def passages_of(prompt: str) -> dict[str, str]:
+    """The text each source had in a brief's prompt ({"S1": ..., "W1": ...}), for a record made before the excerpts were kept with it."""
+    body = prompt.split("\n[재료]\n", 1)[-1].split("\n출력은 JSON만", 1)[0]
+    parts = re.split(r"(?m)^\[((?:S|W)\d+): .*\]$", body)
+    return {parts[i]: parts[i + 1].strip() for i in range(1, len(parts) - 1, 2)}
 
 
 def estimate_max_usd(model: str, prompt: str, prices: dict[str, dict]) -> float:
@@ -139,8 +148,9 @@ def gather_web(*, store: RunStore, llm_factory, prices: dict[str, dict], company
 
 
 def make(*, store: RunStore, llm_factory, prices: dict[str, dict], company: str, role: str, jd: str, sources: list[dict], ihash: str, model: str = DEFAULT_MODEL,
-         mode: str = "hchat", budget_usd: float = DEFAULT_BUDGET_USD, link: dict | None = None, guidance: str = "") -> dict:
+         mode: str = "hchat", budget_usd: float = DEFAULT_BUDGET_USD, link: dict | None = None, guidance: str = "", web_run_id: str = "") -> dict:
     """-> {"run_id", "items", "dropped", "warnings", "sources", "inputs_hash", "cost_usd", ...}. Raises BriefError.
+    `web_run_id`: the web search run whose passages are among the sources (kept in the record, so the brief can be traced back to what was searched).
     Every attempt, even a refused or failed one, leaves a `brief` run in the record."""
     if not sources:
         raise BriefError("재료가 없습니다 (DART 공시 정보도, 웹 검색에서 얻은 인용도 없습니다)")
@@ -150,7 +160,7 @@ def make(*, store: RunStore, llm_factory, prices: dict[str, dict], company: str,
     run_id = store.new_run_id()
     listed = [{"id": s["id"], "label": s["label"], "url": s["url"], "chars": len(s["text"])} for s in sources]
     store.append(run_id, "run_started", run_id=run_id, workflow="brief", config=cfg.model_dump(), parent=None, **(link or {}),
-                 input={"company": company, "role": role, "sources": listed})
+                 input={"company": company, "role": role, "sources": listed, "web_run_id": web_run_id})
 
     def fail(message: str) -> BriefError:
         store.append(run_id, "error", message=message)
@@ -176,7 +186,8 @@ def make(*, store: RunStore, llm_factory, prices: dict[str, dict], company: str,
     warnings = []
     if dropped["bad_quote"] or dropped["bad_source"]:
         warnings.append(f"원문에서 찾을 수 없는 인용 {dropped['bad_quote'] + dropped['bad_source']}개를 버렸습니다 (모델이 지어낸 구절)")
-    store.append(run_id, "company_brief", items=items, sources=listed, dropped=dropped, inputs_hash=ihash, company=company, role=role, warnings=warnings)
+    kept = [{**x, "excerpt": s["text"][:EXCERPT_CHARS]} for x, s in zip(listed, sources)]  # what each source said (the start of it), so a screen can show what the model was given
+    store.append(run_id, "company_brief", items=items, sources=kept, dropped=dropped, inputs_hash=ihash, company=company, role=role, warnings=warnings, web_run_id=web_run_id)
     store.append(run_id, "run_finished", status="briefed", reason="briefed")
     s = summarize(store.read(run_id))
     return {"run_id": run_id, "items": items, "dropped": dropped, "warnings": warnings, "sources": listed, "inputs_hash": ihash,
@@ -190,7 +201,7 @@ def brief_of(events: list[dict]) -> dict | None:
     b = next((e for e in events if e["type"] == "company_brief"), None)
     if not b:
         return None
-    return {"run_id": events[0]["run_id"], "at": b["ts"], **{k: b[k] for k in ("items", "sources", "dropped", "inputs_hash", "company", "role", "warnings")}}
+    return {"run_id": events[0]["run_id"], "at": b["ts"], "web_run_id": b.get("web_run_id", ""), **{k: b[k] for k in ("items", "sources", "dropped", "inputs_hash", "company", "role", "warnings")}}
 
 
 def save_resource(projects, project_id: str, *, role: str, name: str, resource_role: str, items: list[dict]) -> str:

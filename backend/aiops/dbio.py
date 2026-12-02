@@ -3,7 +3,7 @@
     python -m aiops.dbio export <dir> [--allow-git]
                                          # (refuses a folder inside a git repository unless --allow-git: personal data)
                                          # data/aiops.db  ->  <dir>/events/<run_id>.jsonl, queue.jsonl,
-                                         #                    datasets.jsonl, items.jsonl, prompts.jsonl, resources.jsonl
+                                         #                    datasets.jsonl, items.jsonl, prompts.jsonl, resources.jsonl, chats.jsonl, chat_messages.jsonl ...
     python -m aiops.dbio check           # audit for rows that point at something that is gone (there are no foreign keys)
     python -m aiops.dbio import <dir>    # <dir> -> data/aiops.db   (idempotent: rows that already exist are skipped;
                                          #  an edited item replaces the older copy; a conflicting prompt version fails)
@@ -19,15 +19,17 @@ import sys
 from pathlib import Path
 
 from .core.db import Database, open_db
+from .core.chats import MESSAGE_FIELDS as CHAT_MESSAGE_FIELDS
 from .core.library import RESOURCE_DEFAULTS, RESOURCE_FIELDS
 
 
-LIBRARY_TABLES = ("datasets", "items", "prompts", "resources", "projects", "deliverables", "project_resources")
+LIBRARY_TABLES = ("datasets", "items", "prompts", "resources", "projects", "deliverables", "project_resources", "chats", "chat_messages")
 NON_RUN_FILES = {"queue.jsonl", *(f"{t}.jsonl" for t in LIBRARY_TABLES)}
 PROJECT_FIELDS = ("id", "office", "title", "brief", "notes", "settings", "created_at", "updated_at")
 DELIVERABLE_FIELDS = ("id", "project_id", "position", "kind", "title", "spec", "final_content", "final_meta", "final_run_id", "final_at",
                       "created_at", "updated_at")
-JSON_COLUMNS = {"resources": ("meta",), "projects": ("brief", "settings"), "deliverables": ("spec", "final_meta")}  # stored as JSON text, exported as objects
+CHAT_FIELDS = ("id", "title", "mode", "model", "created_at", "updated_at")
+JSON_COLUMNS = {"resources": ("meta",), "projects": ("brief", "settings"), "deliverables": ("spec", "final_meta"), "chat_messages": ("meta",)}  # stored as JSON text, exported as objects
 
 
 def _zero() -> dict:
@@ -90,6 +92,9 @@ def export_dir(db: "str | Path | Database", out: str | Path, allow_git: bool = F
                              for r in db.conn.execute(f"SELECT {', '.join(DELIVERABLE_FIELDS)} FROM deliverables ORDER BY id")],
             "project_resources": [dict(zip(("project_id", "resource_id", "role", "added_at"), r)) for r in db.conn.execute(
                 "SELECT project_id, resource_id, role, added_at FROM project_resources ORDER BY project_id, resource_id")],
+            "chats": [_out("chats", CHAT_FIELDS, r) for r in db.conn.execute(f"SELECT {', '.join(CHAT_FIELDS)} FROM chats ORDER BY id")],
+            "chat_messages": [_out("chat_messages", CHAT_MESSAGE_FIELDS, r)
+                              for r in db.conn.execute(f"SELECT {', '.join(CHAT_MESSAGE_FIELDS)} FROM chat_messages ORDER BY chat_id, seq")],
         }
     for table, rows in lib.items():
         (out / f"{table}.jsonl").write_text("".join(_dump(r) + "\n" for r in rows), encoding="utf-8", newline="\n")
@@ -148,6 +153,17 @@ def _import_library(db: Database, src: Path) -> dict:
         counts["project_resources"] += db.conn.execute(
             "INSERT INTO project_resources (project_id, resource_id, role, added_at) VALUES (?, ?, ?, ?) "
             "ON CONFLICT(project_id, resource_id) DO NOTHING", (pr["project_id"], pr["resource_id"], pr["role"], pr["added_at"])).rowcount
+    for c in _read_lines(src / "chats.jsonl"):  # like projects: the more recently touched copy wins
+        counts["chats"] += db.conn.execute(
+            f"INSERT INTO chats ({', '.join(CHAT_FIELDS)}) VALUES ({', '.join('?' * len(CHAT_FIELDS))}) "
+            "ON CONFLICT(id) DO UPDATE SET title = excluded.title, mode = excluded.mode, model = excluded.model, "
+            "updated_at = excluded.updated_at WHERE excluded.updated_at > chats.updated_at", _in("chats", CHAT_FIELDS, c)).rowcount
+    for m in _read_lines(src / "chat_messages.jsonl"):  # a message never changes: the one already at that place stays (two machines that both added a seq keep their own)
+        if not db.conn.execute("SELECT 1 FROM chats WHERE id = ?", (m["chat_id"],)).fetchone():
+            raise ValueError(f"message {m['seq']} belongs to chat {m['chat_id']}, which is not in the database")
+        counts["chat_messages"] += db.conn.execute(
+            f"INSERT OR IGNORE INTO chat_messages ({', '.join(CHAT_MESSAGE_FIELDS)}) VALUES ({', '.join('?' * len(CHAT_MESSAGE_FIELDS))})",
+            _in("chat_messages", CHAT_MESSAGE_FIELDS, m)).rowcount
     return counts
 
 

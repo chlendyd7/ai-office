@@ -187,7 +187,7 @@ def test_a_bad_item_leaves_no_half_made_project(tmp_path):
     c = make(tmp_path)
     r = confirm(c, items=[{"title": "문항", "spec": {"max_chars": "열 글자"}}])
     assert r.status_code == 400 and c.get("/api/projects").json() == []
-    assert confirm(c, brief={"company": "A사"}).status_code == 400 and c.get("/api/projects").json() == []  # role is required
+    assert confirm(c, brief={"role": "데이터 엔지니어"}).status_code == 400 and c.get("/api/projects").json() == []  # the company is required
     assert confirm(c, items=[{"title": "  ", "spec": {}}]).status_code == 400 and c.get("/api/projects").json() == []  # nor an empty question
     assert c.get("/api/library/resources", params={"owner_project_id": ""}).json() == []  # and no stray resource
 

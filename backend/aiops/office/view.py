@@ -2,6 +2,8 @@
 budget) and who is doing what. Never prompts or responses: that detail lives in AI Ops (the popup)."""
 from __future__ import annotations
 
+from .loop_view import explain_failure
+
 
 def office_view(s: dict) -> dict:
     running = s["status"] == "running"  # mid-run scores/drafts are process data, not a result to judge
@@ -11,7 +13,8 @@ def office_view(s: dict) -> dict:
         "workflow": s["workflow"],
         "status": s["status"],
         "stop_reason": s["stop_reason"],
-        "error": bool(s["error"]),  # detail stays in Ops
+        "error": bool(s["error"]),
+        "failure": explain_failure(s["error"], None) if s["status"] == "failed" and s["error"] else None,  # why it failed and what to do, without the model's words
         "job": s["input"].get("title") or s["input"].get("job", ""),  # a project run is shown under its project's title
         "question": s["input"].get("question", ""),
         "result": s["result"]["content"] if s["result"] and not running else None,

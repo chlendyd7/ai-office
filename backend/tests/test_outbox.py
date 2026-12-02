@@ -201,7 +201,7 @@ def test_a_failure_while_starting_leaves_no_half_made_application(tmp_path, monk
 
 
 def test_the_send_page_exists_and_is_never_cached(tmp_path):
-    r = make(tmp_path).get("/send")
+    r = make(tmp_path).get("/v2/send")
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
 
 

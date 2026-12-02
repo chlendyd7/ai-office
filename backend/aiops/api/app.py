@@ -5,13 +5,14 @@ import asyncio
 import base64
 import json
 import os
+import re
 import threading
 import time
 from datetime import date
 from pathlib import Path, PurePath
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 
@@ -22,8 +23,11 @@ from ..core.convert import DEFAULT_MAX_COST_USD, DEFAULT_MODEL, convert, estimat
 from ..core.extract import ExtractError, analyze, bad_pages, check_length, ok_text, skip_warnings
 from ..core.jobqueue import JobQueue, Worker
 from ..core.library import Library, parse_import
-from ..core import companybrief as brief_mod, consistency as consistency_mod, customstep as customstep_mod, dart as dart_mod, intake as intake_mod, matching as matching_mod, pipeline as pipeline_mod, promptmaker as promptmaker_mod, qplan as qplan_mod
+from ..core import companybrief as brief_mod, consistency as consistency_mod, customstep as customstep_mod, dart as dart_mod, intake as intake_mod, matching as matching_mod, pipeline as pipeline_mod, promptmaker as promptmaker_mod, qplan as qplan_mod, qsort as qsort_mod
+from ..core.chat import Chat, ChatBusy, ChatError, DEFAULT_MODEL as CHAT_DEFAULT_MODEL, cost_note as chat_cost_note
+from ..core.chats import Chats
 from ..core.pricing import load_prices, read_pricing_file
+from ..core import postings as postings_mod
 from ..core.projects import Projects
 from ..core.research import estimate_max_usd as estimate_research_usd, research
 from ..core.store import RunStore
@@ -32,13 +36,17 @@ from ..core.rounds import history as round_history
 from ..core.summary import derive_status, summarize
 from ..llm.hchat import HChatClient
 from ..offices import OFFICES
+from ..office.call_view import MATERIAL_TYPES, brief_view, calls_view, material_view, prompt_map
+from ..office.loop_view import loop_differs, loop_view, prep_view
+from ..office.usage import month_since, usage_row
+from ..office.loop_view import explain_failure
 from ..office.view import activity, office_view
 from ..workflows import REGISTRY
 
 BACKEND = Path(__file__).resolve().parents[2]
 STATIC = Path(__file__).parent / "static"
 PRICING_FILE = BACKEND / "pricing.json"
-INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline", "promptmaker", "custom", "brief", "analyze", "linkread", "coach"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
+INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline", "promptmaker", "custom", "brief", "analyze", "linkread", "coach", "qsort", "chat"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
 
 
 class StartReq(BaseModel):
@@ -152,10 +160,29 @@ class CoachReq(BaseModel):
     label: str = ""
     guidance: str = ""
     goal: str = ""
+    message: str = ""  # a turn of the coach conversation, with the turns so far as the page keeps them
+    history: list[dict] = []
     tools: list[str] = []
     sample: str = ""  # a text to try the agent on (empty: a built-in sample)
     model: str = ""  # the model of the agent being tried
     mode: str = "fake"
+    confirm_real: bool = False
+
+
+class ChatCreateReq(BaseModel):
+    title: str = ""
+    mode: str = "fake"
+    model: str = ""
+
+
+class ChatUpdateReq(BaseModel):
+    title: str
+
+
+class ChatSendReq(BaseModel):
+    text: str
+    mode: str = "fake"
+    model: str = ""
     confirm_real: bool = False
 
 
@@ -172,6 +199,7 @@ class AgentToolsReq(BaseModel):
 
 
 class CustomAgentReq(BaseModel):
+    role: str | None = None  # critic (default) | writer | reviewer; chosen when it is made, not changed after
     label: str | None = None
     guidance: str | None = None
     model: str | None = None
@@ -233,6 +261,33 @@ class DeliverableReq(BaseModel):
     kind: str
     title: str = Field(max_length=2000)
     spec: dict = Field(default_factory=dict)
+
+
+class SortQuestionsReq(BaseModel):
+    text: str = Field(max_length=intake_mod.MAX_TEXT_CHARS)  # every question pasted in one lump
+    mode: str = "hchat"
+    confirm_real: bool = False
+
+
+class IngestReq(BaseModel):
+    text: str = Field(default="", max_length=intake_mod.MAX_TEXT_CHARS)  # pasted
+    images: list[IntakeImage] = []  # or screenshots
+    mode: str = "hchat"
+    confirm_real: bool = False
+
+
+class JdReq(BaseModel):
+    text: str = Field(default="", max_length=intake_mod.MAX_TEXT_CHARS)
+
+
+class LoadQuestionsReq(BaseModel):
+    set_id: str
+
+
+class JdReadReq(BaseModel):
+    images: list[IntakeImage]
+    mode: str = "hchat"
+    confirm_real: bool = False
 
 
 class DeliverableUpdateReq(BaseModel):
@@ -317,6 +372,8 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         worker.start_thread()
     library = Library(store.db)
     projects = Projects(store.db)
+    postings = postings_mod.Postings(Path(data_dir) / "postings")  # postings shared between projects (not the material library: a posting is not my material)
+    question_sets = postings_mod.QuestionSets(Path(data_dir) / "question_sets")  # the questions of a project, shared the same way
     def file_result(run_id: str) -> None:
         """A human approved a run that came from a project's deliverable: its result becomes that deliverable's final, measured by the office."""
         events = store.read(run_id)
@@ -400,35 +457,52 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
 
     @app.get("/")
     def root():
-        return RedirectResponse("/office")
+        return RedirectResponse("/v2")
 
-    @app.get("/ops")
-    def ops_page():
-        return FileResponse(STATIC / "ops.html", headers={"Cache-Control": "no-store"})
+    # The old screens are gone; their addresses (bookmarks, old links) go to the v2 screen that took over.
+    for old, new in {"/office": "/v2", "/ops": "/v2/history", "/agents": "/v2/agents", "/prompts": "/v2/prompts", "/send": "/v2/send",
+                     "/resources": "/v2/resources", "/projects": "/v2/projects"}.items():
+        app.add_api_route(old, (lambda new=new: RedirectResponse(new)), methods=["GET"], include_in_schema=False)
 
-    @app.get("/agents")
-    def agents_page():
-        return FileResponse(STATIC / "agents.html", headers={"Cache-Control": "no-store"})
+    @app.get("/v2")
+    def loop_board_page():
+        return FileResponse(STATIC / "v2.html", headers={"Cache-Control": "no-store"})
 
-    @app.get("/prompts")
-    def prompts_page():
-        return FileResponse(STATIC / "prompts.html", headers={"Cache-Control": "no-store"})
+    @app.get("/v2/base.css")
+    def v2_base_css():
+        return FileResponse(STATIC / "v2-base.css", media_type="text/css", headers={"Cache-Control": "no-store"})
 
-    @app.get("/send")
-    def send_page():
-        return FileResponse(STATIC / "send.html", headers={"Cache-Control": "no-store"})
+    @app.get("/v2/history")
+    def v2_history_page():
+        return FileResponse(STATIC / "v2-history.html", headers={"Cache-Control": "no-store"})
 
-    @app.get("/resources")
-    def resources_page():
-        return FileResponse(STATIC / "resources.html", headers={"Cache-Control": "no-store"})
+    @app.get("/v2/forms.css")
+    def v2_forms_css():
+        return FileResponse(STATIC / "v2-forms.css", media_type="text/css", headers={"Cache-Control": "no-store"})
 
-    @app.get("/projects")
-    def projects_page():
-        return FileResponse(STATIC / "projects.html", headers={"Cache-Control": "no-store"})
+    @app.get("/v2/resources")
+    def v2_resources_page():
+        return FileResponse(STATIC / "v2-resources.html", headers={"Cache-Control": "no-store"})
 
-    @app.get("/office")
-    def office_page():
-        return FileResponse(STATIC / "office.html", headers={"Cache-Control": "no-store"})
+    @app.get("/v2/chat")
+    def v2_chat_page():
+        return FileResponse(STATIC / "v2-chat.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/v2/tools")
+    def v2_tools_page():
+        return FileResponse(STATIC / "v2-tools.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/v2/pick")
+    def v2_pick_page():
+        return FileResponse(STATIC / "v2-pick.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/v2/projects")
+    def v2_projects_page():
+        return FileResponse(STATIC / "v2-projects.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/v2/decisions")
+    def decisions_page():
+        return FileResponse(STATIC / "v2-decisions.html", headers={"Cache-Control": "no-store"})
 
     # ---- Office surface: limited view + decision only (no process data) ----
     @app.get("/api/office/runs")
@@ -447,6 +521,192 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             out.append({"id": p["id"], "title": p["title"], "office": p["office"], "updated_at": p["updated_at"], "cost_usd": v["cost_usd"], "status": v["status"]})
         order = {"waiting": 0, "running": 1, "ready": 2, "blocked": 3, "done": 4}
         return sorted(out, key=lambda x: order.get(x["status"]["key"], 5))  # stable: within a state, newest edit first
+
+    @app.get("/api/v2/loops/{run_id}/prompt-map")
+    def loop_prompt_map(run_id: str):
+        """Where the company brief sits in the prompt this run's writer was really given, and what it adds for the reviewer and the loop agents: the parts of the
+        prompt with their sizes, the brief's own block and the fixed rule that comes with it. The applicant's material and draft are never shown here (only their sizes)."""
+        events = events_or_404(run_id)
+        if events[0]["workflow"] in INTERNAL_WORKFLOWS or events[0]["workflow"] == "pipeline":
+            raise HTTPException(404, f"not a loop run: {run_id}")
+        w = next((e for e in events if e["type"] == "llm_call" and e["purpose"] == "write"), None)
+        r = next((e for e in events if e["type"] == "llm_call" and e["purpose"] == "review"), None)
+        if w is None:
+            return {"state": "none"}
+        return {"state": "done", "run_id": run_id, **prompt_map(w.get("prompt", ""), (r or {}).get("prompt", ""), len((events[0].get("config") or {}).get("loop_agents") or []))}
+
+    @app.get("/api/v2/loops/{run_id}/responses")
+    def loop_responses(run_id: str):
+        """What each agent of one run answered, in order (drafts, scores with the reviewer's feedback, loop agents' notes, what each draft was told to
+        fix). Asked for on purpose, one run at a time: the list the board polls carries none of this text. Prompts stay in Ops."""
+        return {"run_id": run_id, "calls": calls_view(events_or_404(run_id))}
+
+    @app.get("/api/v2/rubric-default")
+    def rubric_default():
+        """What the reviewer scores when a project has not set its own criteria: the editor starts from this."""
+        from ..workflows.cover_letter import PROJECT_RUBRIC
+        return {"rubric": PROJECT_RUBRIC}
+
+    @app.get("/api/v2/waiting")
+    def waiting_count():
+        """How many runs wait for a person's decision: the number on the 결정 menu of every v2 screen. Only runs that ever opened a gate are read,
+        and housekeeping runs are not decisions (the same rule the Office list uses)."""
+        n = 0
+        for rid in store.runs_with_event("gate_opened"):
+            events = store.read(rid)
+            if events[0]["workflow"] not in INTERNAL_WORKFLOWS and derive_status(events) == "awaiting_approval":
+                n += 1
+        return {"count": n}
+
+    @app.get("/api/v2/usage")
+    def usage_board(project_id: str = Query("", max_length=64)):
+        """Tokens the board shows in its corner: this calendar month across everything, and (when a project is named) that project in total,
+        housekeeping calls included. Only sums leave here. The month is drawn from the record's own timestamps, so it starts over by itself."""
+        since, label = month_since()
+        month = {**usage_row(*store.usage_since(since)), "label": label, "since": since}
+        project = None
+        if project_id:
+            calls = tin = tout = 0
+            cost = 0.0
+            for rid in store.runs_with("project_id", project_id):
+                t = summarize(store.read(rid))["totals"]
+                calls, tin, tout, cost = calls + t["calls"], tin + t["tokens_in"], tout + t["tokens_out"], cost + t["cost_usd"]
+            project = {"id": project_id, **usage_row(calls, tin, tout, cost)}
+        return {"month": month, "project": project}
+
+    @app.get("/v2/loop")
+    def loop_editor_page():
+        return FileResponse(STATIC / "v2-loop.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/v2/agents")
+    def v2_agents_page():
+        return FileResponse(STATIC / "v2-agents.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/v2/prompts")
+    def v2_prompts_page():
+        return FileResponse(STATIC / "v2-prompts.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/v2/send")
+    def v2_send_page():
+        return FileResponse(STATIC / "v2-send.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/v2/trace.js")
+    def v2_trace_js():
+        return FileResponse(STATIC / "v2-trace.js", media_type="text/javascript", headers={"Cache-Control": "no-store"})
+
+    @app.get("/v2/nav.js")
+    def v2_nav_script():
+        return FileResponse(STATIC / "v2-nav.js", media_type="text/javascript", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/v2/loops")
+    def loop_board(limit: int = Query(30, ge=1, le=100)):
+        """The loop board: where each recent run's writer <-> reviewer loop stands. Read-only, derived from the record, and like the rest of
+        the Office surface it carries no prompt, response or draft. Only the newest runs are read (this is polled every few seconds), with
+        what is running or waiting for a person first."""
+        loops, scanned, saved, prep_seen = [], 0, {}, set()
+        for rid in reversed(store.list_runs()):  # newest first: a run id starts with its start time
+            if len(loops) >= limit or scanned >= limit * 4:
+                break
+            scanned += 1
+            events = store.read(rid)
+            if events[0]["workflow"] == "pipeline":  # 전체 시작 itself: shown while it prepares and writes (or after it stopped), so the board is not empty before the first loop
+                pid0 = events[0].get("project_id")
+                try:
+                    title = projects.get_project(pid0)["title"] if pid0 else ""
+                except KeyError:
+                    title = ""
+                pv = prep_view(events, title, keep_done=pid0 not in prep_seen)  # newest first: a finished one stays only for the newest start-all of its project
+                prep_seen.add(pid0)
+                if pv:
+                    loops.append(pv)
+                continue
+            if events[0]["workflow"] in INTERNAL_WORKFLOWS:
+                continue
+            v = loop_view(events)
+            pid = v["project_id"]
+            if pid and v["group"] != "최근":  # a run still going or waiting started with its own loop; has its project's saved loop changed since?
+                if pid not in saved:
+                    try:
+                        saved[pid] = projects.get_project(pid)["settings"]
+                    except KeyError:  # the project is gone
+                        saved[pid] = None
+                v["loop_changed"] = saved[pid] is not None and loop_differs(events[0].get("config") or {}, saved[pid])
+            else:
+                v["loop_changed"] = False
+            loops.append(v)
+        order = {"진행 중": 0, "결정 대기": 1, "최근": 2}
+        return sorted(loops, key=lambda v: order[v["group"]])  # stable: within a group, newest first
+
+    @app.get("/api/v2/prep/{run_id}/material/{key}")
+    def prep_material(run_id: str, key: str):
+        """What a start-all step brought in (`company`: the DART facts, `research`: the web research), from the project's own resources: it stays readable after the
+        run is over, and when the step was skipped because the project already had it. Operator surface like the responses endpoint: the material itself, never a prompt."""
+        events = events_or_404(run_id)
+        if events[0]["workflow"] != "pipeline":
+            raise HTTPException(404, f"not a start-all run: {run_id}")
+        if key not in MATERIAL_KEYS:
+            raise HTTPException(404, f"no such material: {key} (one of {', '.join(MATERIAL_KEYS)})")
+        return material_of(events[0].get("project_id"), key)
+
+    MATERIAL_KEYS = (*MATERIAL_TYPES, "brief")  # the brief is not one saved text but a run with its web search: it has its own view
+
+    def brief_material(pid: str | None) -> dict:
+        """How the project's company brief was made: its web search, the sources, what the model picked and what the code threw away."""
+        if not pid:
+            return {"key": "brief", "state": "none"}
+        for rid in store.runs_with("project_id", pid):  # newest first
+            ev = store.read(rid)
+            if not brief_mod.brief_of(ev):
+                continue
+            b = next(e for e in ev if e["type"] == "company_brief")
+            web_id = b.get("web_run_id") or (ev[0].get("input") or {}).get("web_run_id") or ""
+            if not web_id:  # a brief made before the search was linked to it: the research run of this project that started just before it
+                web_id = next((r for r in store.runs_with("project_id", pid) if r < rid and store.read(r)[0]["workflow"] == "research"), "")
+            web_events = None
+            if web_id:
+                try:
+                    web_events = store.read(web_id)
+                except (KeyError, ValueError):
+                    pass
+            res = [r for r in projects.library.list_resources(pid) if r["source_type"] == "brief"]
+            text = projects.library.get_resource(res[-1]["id"])["text"] if res else ""
+            return brief_view(ev, web_events, text, brief_mod.passages_of)
+        return {"key": "brief", "state": "none"}
+
+    def material_of(pid: str | None, key: str) -> dict:
+        """The material view of a project, with what the web search cost (read from its own run) next to it."""
+        if key == "brief":
+            return brief_material(pid)
+        out = material_view(key, projects.library.list_resources(pid) if pid else [], projects.library.get_resource)
+        if out.get("run_id"):
+            try:
+                s = summarize(store.read(out["run_id"]))
+                out["run"] = {"run_id": out["run_id"], "model": out["meta"].get("model", ""), "cost_usd": s["totals"]["cost_usd"], "tokens_in": s["totals"]["tokens_in"],
+                              "tokens_out": s["totals"]["tokens_out"], "status": s["status"]}
+            except (KeyError, ValueError):
+                pass  # the run is gone: the material still shows
+        return out
+
+    @app.get("/api/v2/projects/{project_id}/material")
+    def project_material_exists(project_id: str):
+        """Which of the project's prepared materials exist (for the flow's nodes; cheap, it reads no run): the DART facts, the web search (its brief), a stand-alone research note."""
+        try:
+            projects.get_project(project_id)
+        except KeyError:
+            raise HTTPException(404, f"project not found: {project_id}")
+        have = {r["source_type"] for r in projects.library.list_resources(project_id)}
+        return {"company": "dart" in have, "brief": "brief" in have, "research": "research" in have}
+
+    @app.get("/api/v2/projects/{project_id}/material/{key}")
+    def project_material(project_id: str, key: str):
+        """The same material by project, so any loop of the project can open it (a start-all run is not needed: the project buttons and the chat leave the same resources)."""
+        if key not in MATERIAL_KEYS:
+            raise HTTPException(404, f"no such material: {key} (one of {', '.join(MATERIAL_KEYS)})")
+        try:
+            projects.get_project(project_id)
+        except KeyError:
+            raise HTTPException(404, f"project not found: {project_id}")
+        return material_of(project_id, key)
 
     @app.get("/api/office/runs/{run_id}")
     def office_run(run_id: str):
@@ -837,7 +1097,8 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             last = sm["scores"][-1] if sm["scores"] else None
             runs.setdefault(ev[0].get("deliverable_id", ""), []).append({
                 "run_id": rid, "status": sm["status"], "stop_reason": sm["stop_reason"], "rounds": sm["rounds"], "cost_usd": sm["totals"]["cost_usd"],
-                "score": last["total"] if last else None, "blocked_by": last["blocked_by"] if last else [], "error": sm["error"]})
+                "score": last["total"] if last else None, "blocked_by": last["blocked_by"] if last else [], "error": sm["error"],
+                "failure": explain_failure(sm["error"], None) if sm["status"] == "failed" and sm["error"] else None})
         # the office says what is still missing; `status` is "draft" until the whole pipeline can run (derived from run records later)
         ready = office.check_project(p["brief"], ds, rs)
         matching = None
@@ -1088,6 +1349,195 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         clean(projects.add_deliverable, project_id, req.kind, req.title, spec)
         return project_view(project_id)
 
+    @app.post("/api/projects/{project_id}/deliverables/sort")
+    def deliverables_sort(project_id: str, req: SortQuestionsReq):
+        """The question sorter: every question pasted in one lump -> split one by one, the printed limit read by code, the type classified by a model;
+        each becomes a deliverable (what the model said is checked against the pasted text first, core/qsort.py)."""
+        office = office_or_400(project_or_404(project_id)["office"])
+        if not office.intake:
+            raise HTTPException(400, f"office {office.key!r} has no questions to sort")
+        kind = office.intake["kind"]
+        types = next((f["options"] for f in office.deliverable_kinds[kind]["spec_fields"] if f["name"] == "qtype"), [])
+        if req.mode == "hchat" and not req.confirm_real:
+            raise HTTPException(400, "실제 LLM 호출은 비용이 듭니다 (문항 정리, 보통 몇 센트). confirm_real=true 로 확인해 주세요")
+        out = clean(qsort_mod.sort_questions, store=store, llm_factory=eng.llm_factory, prices=eng.prices, text=req.text, types=types,
+                    parse_item=office.intake["parse_item"], mode=req.mode)
+        for it in out["items"]:
+            projects.add_deliverable(project_id, kind, it["title"], clean(office.clean_spec, kind, {**it["spec"], "qtype": it["qtype"]}))
+        return {**project_view(project_id), "sorted": {"added": len(out["items"]), "warnings": out["warnings"], "cost_usd": out["cost_usd"], "run_id": out["run_id"]}}
+
+    JD_NAME = "직무 요건"  # a project has ONE job description of its own: this text, edited in place
+
+    def own_jd(project_id: str) -> dict | None:
+        found = next((r for r in projects.library.list_resources(owner_project_id=project_id) if r["name"] == JD_NAME), None)
+        return projects.library.get_resource(found["id"]) if found else None
+
+    @app.get("/api/projects/{project_id}/jd")
+    def project_jd(project_id: str):
+        project_or_404(project_id)
+        r = own_jd(project_id)
+        return {"text": r["text"] if r else "", "id": r["id"] if r else ""}
+
+    @app.put("/api/projects/{project_id}/jd")
+    def project_jd_save(project_id: str, req: JdReq):
+        """The job description (job requirements) as the person left it: pasted, or filled from pictures and then corrected. One text, saved as it is and verified
+        (a person has the last word on it); saving again changes the same text; saving nothing removes it."""
+        office = office_or_400(project_or_404(project_id)["office"])
+        text, r = req.text.strip(), own_jd(project_id)
+        if not text:
+            if r:
+                projects.detach_resource(project_id, r["id"])
+                projects.library.delete_resource(r["id"])
+        elif r:
+            projects.library.update_resource(r["id"], text=text, verified=True)
+            projects.attach_resource(project_id, r["id"], office.default_own_role)
+        else:
+            projects.add_own_resource(project_id, JD_NAME, text, office.default_own_role, source_name="paste", source_type="paste")  # verified: a person's own text
+        return {**project_view(project_id), "jd": {"text": text}}
+
+    # ---- postings and question sets shared between projects (core/postings.py) ----
+    @app.post("/api/projects/{project_id}/jd/share")
+    def project_jd_share(project_id: str):
+        """Share this project's SAVED posting so other projects can load it. Sharing again updates the same posting."""
+        p = project_or_404(project_id)
+        r = own_jd(project_id)
+        if not r:
+            raise HTTPException(400, "공유할 공고가 없습니다 (먼저 공고를 저장하세요)")
+        b = p["brief"]
+        try:
+            return postings.share(text=r["text"], company=b.get("company", ""), role=b.get("role", ""), source_url=b.get("source_url", ""), origin_project_id=project_id)
+        except postings_mod.PostingError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/projects/{project_id}/questions/share")
+    def project_questions_share(project_id: str):
+        """Share this project's questions (title, printed limit, type, guidance; not the written answers). Sharing again updates the same set."""
+        p = project_or_404(project_id)
+        b = p["brief"]
+        items = [{"kind": d["kind"], "title": d["title"], "spec": d["spec"]} for d in projects.list_deliverables(project_id)]
+        try:
+            return question_sets.share(items=items, company=b.get("company", ""), role=b.get("role", ""), origin_project_id=project_id)
+        except postings_mod.PostingError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/projects/{project_id}/questions/load")
+    def project_questions_load(project_id: str, req: LoadQuestionsReq):
+        """Add a shared set's questions after this project's own. A question whose title is already here is skipped, so loading twice adds nothing twice;
+        nothing here is changed or removed. Each spec is checked again by the office."""
+        office = office_or_400(project_or_404(project_id)["office"])
+        try:
+            s = question_sets.get(req.set_id)
+        except KeyError:
+            raise HTTPException(404, f"question set not found: {req.set_id}")
+        have = {" ".join(d["title"].split()) for d in projects.list_deliverables(project_id)}
+        new = [it for it in s["items"] if " ".join(it["title"].split()) not in have]
+        ready = [(it["kind"], it["title"], clean(office.clean_spec, it["kind"], it["spec"])) for it in new]  # all checked first: a bad one adds none
+        for kind, title, spec in ready:
+            projects.add_deliverable(project_id, kind, title, spec)
+        return {**project_view(project_id), "loaded": {"added": len(ready), "skipped": len(s["items"]) - len(ready), "name": s["name"]}}
+
+    @app.get("/api/question-sets")
+    def question_sets_list():
+        return question_sets.list()
+
+    @app.get("/api/question-sets/{set_id}")
+    def question_set_get(set_id: str):
+        try:
+            return question_sets.get(set_id)
+        except KeyError:
+            raise HTTPException(404, f"question set not found: {set_id}")
+
+    @app.delete("/api/question-sets/{set_id}")
+    def question_set_delete(set_id: str):
+        try:
+            question_sets.delete(set_id)
+        except KeyError:
+            raise HTTPException(404, f"question set not found: {set_id}")
+        return {"deleted": set_id}
+
+    @app.get("/api/postings")
+    def postings_list():
+        return postings.list()
+
+    @app.get("/api/postings/{posting_id}")
+    def posting_get(posting_id: str):
+        try:
+            return postings.get(posting_id)
+        except KeyError:
+            raise HTTPException(404, f"posting not found: {posting_id}")
+
+    @app.delete("/api/postings/{posting_id}")
+    def posting_delete(posting_id: str):
+        try:
+            postings.delete(posting_id)
+        except KeyError:
+            raise HTTPException(404, f"posting not found: {posting_id}")
+        return {"deleted": posting_id}
+
+    @app.post("/api/projects/{project_id}/jd/read")
+    def project_jd_read(project_id: str, req: JdReadReq):
+        """Pictures of a posting -> their text, for the person to look over and correct in the form; NOTHING is stored (saving is the person's act: PUT .../jd).
+        A job found in them fills an empty role. The model's reading is checked as for any picture (core/intake.py)."""
+        p = project_or_404(project_id)
+        office = office_or_400(p["office"])
+        if not office.intake:
+            raise HTTPException(400, f"office {office.key!r} cannot read a posting")
+        if not req.images:
+            raise HTTPException(400, "이미지를 넣어 주세요")
+        if req.mode == "hchat" and not req.confirm_real:
+            raise HTTPException(400, "실제 LLM 호출은 비용이 듭니다 (이미지 읽기, 보통 몇 센트). confirm_real=true 로 확인해 주세요")
+        try:
+            images = [{"filename": i.filename, "data": base64.b64decode(i.data)} for i in req.images]
+        except (ValueError, TypeError):
+            raise HTTPException(400, "이미지 데이터를 읽을 수 없습니다")
+        got = clean(intake_mod.intake, store=store, llm_factory=eng.llm_factory, prices=eng.prices, images=images, prompt=office.intake["prompt"],
+                    brief_fields=office.intake["brief_fields"], parse_item=office.intake["parse_item"], mode=req.mode)
+        role = got["brief"].get("role", "")
+        if role and not (p["brief"].get("role") or "").strip():
+            projects.update_project(project_id, brief=clean(office.clean_brief, {**p["brief"], "role": role}))
+        text = "\n".join(l for l in got["transcript"].splitlines() if not re.fullmatch(r"\s*=+\s*이미지\s*\d+\s*=+\s*", l)).strip()  # without the markers between pictures
+        return {"text": text, "role": role, "warnings": got["warnings"], "cost_usd": got["cost_usd"], "run_id": got["run_id"]}
+
+    @app.post("/api/projects/{project_id}/ingest")
+    def project_ingest(project_id: str, req: IngestReq):
+        """The cover-letter QUESTIONS of a project, pasted or pictured; each becomes a deliverable, the printed limit read by code. Pasted text goes in as it is,
+        split by code (core/qsort.py). Pictures are read by a model, which also splits and classifies (what it says is checked against what it read). All the
+        model calls come first; nothing is stored unless they all worked."""
+        p = project_or_404(project_id)
+        office = office_or_400(p["office"])
+        if not office.intake:
+            raise HTTPException(400, f"office {office.key!r} cannot read a posting")
+        text = req.text.strip()
+        if not text and not req.images:
+            raise HTTPException(400, "글을 붙여넣거나 이미지를 넣어 주세요")
+        if req.mode == "hchat" and not req.confirm_real and req.images:
+            raise HTTPException(400, "실제 LLM 호출은 비용이 듭니다 (이미지 읽기·문항 정리, 보통 몇 센트). confirm_real=true 로 확인해 주세요")
+        try:
+            images = [{"filename": i.filename, "data": base64.b64decode(i.data)} for i in req.images]
+        except (ValueError, TypeError):
+            raise HTTPException(400, "이미지 데이터를 읽을 수 없습니다")
+        kind = office.intake["kind"]
+        types = next((f["options"] for f in office.deliverable_kinds[kind]["spec_fields"] if f["name"] == "qtype"), [])
+        cost, warnings = 0.0, []
+        if images:  # a model reads the pictures, then splits and classifies
+            got = clean(intake_mod.intake, store=store, llm_factory=eng.llm_factory, prices=eng.prices, images=images, prompt=office.intake["prompt"],
+                        brief_fields=office.intake["brief_fields"], parse_item=office.intake["parse_item"], mode=req.mode)
+            out = clean(qsort_mod.sort_questions, store=store, llm_factory=eng.llm_factory, prices=eng.prices, text="\n\n".join(x for x in (text, got["transcript"]) if x), types=types,
+                        parse_item=office.intake["parse_item"], mode=req.mode)
+            cost, warnings = got["cost_usd"] + out["cost_usd"], out["warnings"]
+            items = [{"title": it["title"], "spec": {**it["spec"], "qtype": it["qtype"]}} for it in out["items"]]
+        else:  # pasted text as it is: split by code, the printed limit read by the office's own code
+            items = []
+            for title in qsort_mod.split_questions(text):
+                parsed = office.intake["parse_item"](title, qsort_mod.limit_phrase(title))
+                items.append({"title": title, "spec": parsed["spec"]})
+                warnings += [f"문항 '{title[:20]}…': {w}" for w in parsed["warnings"] if "적혀 있지 않아" not in w]  # no printed limit is the usual case here
+            if not items:
+                raise HTTPException(400, "글에서 문항을 찾지 못했습니다")
+        for it in items:
+            projects.add_deliverable(project_id, kind, it["title"], clean(office.clean_spec, kind, it["spec"]))
+        return {**project_view(project_id), "ingested": {"questions": len(items), "warnings": warnings, "cost_usd": round(cost, 6)}}
+
     @app.post("/api/projects/{project_id}/deliverables/order")
     def deliverables_order(project_id: str, req: OrderReq):
         project_or_404(project_id)
@@ -1162,6 +1612,15 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         if card and card["title"] == d["title"]:  # a plan made for another wording of the question is not this question's plan
             inp["plan"] = card
         overrides = with_global_loop_agents(office.overrides_for(settings), settings)
+        for role in ("writer", "reviewer"):  # the writer / reviewer this project chose: copied into the run now (a later change does not reach a run already going)
+            if not settings.get(f"{role}_agent"):
+                continue
+            v = agents_reg.variant(settings[f"{role}_agent"], role)
+            if v is None:
+                raise HTTPException(400, f"프로젝트가 고른 {agents_mod.ROLE_LABEL[role]} 에이전트가 없습니다 (지워졌거나 역할이 다릅니다): {settings[f'{role}_agent']}")
+            inp[f"{role}_style"] = {"id": v["id"], "label": v["label"], "text": v["guidance"]}
+            if settings["mode"] == "hchat":
+                overrides["llm"] = {**overrides["llm"], **({"model": v["model"]} if role == "writer" else {"models": {**overrides["llm"].get("models", {}), "reviewer": v["model"]}})}
         refs = {role: settings[f"prompt_{role}"] for role in ("writer", "reviewer") if settings.get(f"prompt_{role}")}
         refs.update(prompt_refs or {})  # for this one run: try these prompts next to the project's
         try:
@@ -1277,7 +1736,8 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         sources = brief_mod.sources_of(facts=facts, business=business, snippets=web["snippets"])
         try:
             out = brief_mod.make(store=store, llm_factory=eng.llm_factory, prices=eng.prices, company=company, role=role, jd=jd, sources=sources,
-                                 ihash=brief_mod.inputs_hash(company, role, jd, facts, business), model=st["model_brief"], mode=st["mode"], budget_usd=st["brief_budget_usd"], link=link)
+                                 ihash=brief_mod.inputs_hash(company, role, jd, facts, business), model=st["model_brief"], mode=st["mode"], budget_usd=st["brief_budget_usd"], link=link,
+                                 web_run_id=web["run_id"])
         except brief_mod.BriefError as e:
             raise HTTPException(400, str(e) + (f" ({web['warning']})" if web["warning"] else ""))
         rid = brief_mod.save_resource(projects, project_id, role=role, name=f"회사 분석 브리프 — {company}", resource_role=office.research_role, items=out["items"])
@@ -1370,9 +1830,10 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         acc, custom = agents_reg.access(), agents_reg.custom()
         used = {cid: [] for cid in custom}
         for pr in projects.list_projects():
-            loop = (projects.get_project(pr["id"])["settings"].get("loop") or [])
+            ps = projects.get_project(pr["id"])["settings"]
+            loop = ps.get("loop") or []
             for cid in used:
-                if f"agent:{cid}" in loop:
+                if f"agent:{cid}" in loop or cid in (ps.get("writer_agent"), ps.get("reviewer_agent")):
                     used[cid].append(pr["title"])
         models = {a["key"] for a in office.agents}
         base, own = office.clean_settings({}), agents_reg.all_settings()
@@ -1391,9 +1852,14 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         rows += [{"key": k, "label": label, "kind": "step", "stage": "", "tools": acc.get(k, []), "can_use": tools_mod.can_use(k), "desc": agents_mod.STEP_DESC.get(k, ("", "", ""))[0],
                   "reads": agents_mod.STEP_DESC.get(k, ("", "", ""))[1], "writes": agents_mod.STEP_DESC.get(k, ("", "", ""))[2], "settings": {}, "has_prompt": False, "prompt_role": None}
                  for k, label in tools_mod.CONSUMERS.items() if k not in models]
-        rows += [{"key": cid, "label": a["label"], "kind": "custom", "stage": "loop", "guidance": a["guidance"], "model": a["model"], "budget_usd": a["budget_usd"], "tools": acc.get(cid, []),
-                  "can_use": tools_mod.can_use("", custom=True), "used_by": used[cid], "desc": "루프 안에서 지금 글을 읽고 고칠 점을 말합니다. 글이나 점수는 바꾸지 못하고, 그 말은 다음 작성에 심사 피드백과 함께 전달됩니다.",
-                  "reads": "지금의 글, 문항, 공고", "writes": "고칠 점 (3줄 이내)", "settings": {}, "has_prompt": True, "prompt_role": None} for cid, a in custom.items()]
+        ROLE_TEXT = {"critic": ("루프 안에서 지금 글을 읽고 고칠 점을 말합니다. 글이나 점수는 바꾸지 못하고, 그 말은 다음 작성에 심사 피드백과 함께 전달됩니다.", "지금의 글, 문항, 공고", "고칠 점 (3줄 이내)"),
+                     "writer": ("글을 쓰는 작성자입니다. 기본 작성자와 같은 고정 규칙(근거 자료의 사실만 쓰기, 글자 수, 수치 검사) 아래에서, 이 지침의 말투·구성·강조점으로 씁니다.", "문항, 공고, 근거 자료, 심사 피드백", "자기소개서 초안"),
+                     "reviewer": ("글을 심사하는 리뷰어입니다. 평가 기준과 코드 검사는 그대로이고, 이 지침이 말하는 곳을 더 엄하게 봅니다. 통과 점수를 바꾸지 못합니다.", "초안, 평가 기준, 코드 검사 결과", "항목별 점수와 피드백")}
+        rows += [{"key": cid, "label": a["label"], "kind": "custom", "role": agents_mod.role_of(a), "stage": "loop" if agents_mod.role_of(a) == "critic" else agents_mod.role_of(a),
+                  "guidance": a["guidance"], "model": a["model"], "budget_usd": a["budget_usd"], "tools": acc.get(cid, []),
+                  "can_use": tools_mod.can_use("", custom=True) if agents_mod.role_of(a) == "critic" else [], "used_by": used[cid],
+                  "desc": ROLE_TEXT[agents_mod.role_of(a)][0], "reads": ROLE_TEXT[agents_mod.role_of(a)][1], "writes": ROLE_TEXT[agents_mod.role_of(a)][2],
+                  "settings": {}, "has_prompt": True, "prompt_role": None} for cid, a in custom.items()]
         return rows
 
     @app.get("/api/agent-registry")
@@ -1408,7 +1874,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             raise HTTPException(400, "mode must be 'fake' or 'hchat'")
         st = office_or_400(OUTBOX_OFFICE).clean_settings(global_defaults())
         model, budget = st["model_coach"], st["coach_budget_usd"]
-        text = {"check": coach_mod.check_prompt(req.label, req.guidance, req.tools), "draft": coach_mod.draft_prompt(req.goal), "try": req.guidance + req.sample}[kind]
+        text = {"check": coach_mod.check_prompt(req.label, req.guidance, req.tools), "draft": coach_mod.draft_prompt(req.goal), "talk": coach_mod.talk_prompt(req.message, req.history, req.label, req.guidance, req.tools), "try": req.guidance + req.sample}[kind]
         used = (req.model or "claude-haiku-4-5") if kind == "try" else model
         if req.mode == "hchat" and not req.confirm_real:
             raise HTTPException(400, f"실제 호출은 비용이 듭니다 (코치 {kind}, 모델 {used}, 최악 약 ${coach_mod.estimate_max_usd(used, text, eng.prices)}). confirm_real=true 로 확인해 주세요")
@@ -1418,6 +1884,8 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 return coach_mod.check(label=req.label, guidance=req.guidance, tools=req.tools, model=model, **common)
             if kind == "draft":
                 return coach_mod.draft(goal=req.goal, model=model, **common)
+            if kind == "talk":
+                return coach_mod.talk(message=req.message, history=req.history, label=req.label, guidance=req.guidance, tools=req.tools, model=model, **common)
             return coach_mod.try_agent(label=req.label, guidance=req.guidance, tools=req.tools, sample=req.sample, model=used, **common)
         except coach_mod.CoachError as e:
             raise HTTPException(400, str(e))
@@ -1433,6 +1901,12 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         """A first agent (name, instruction, tools) from one line of purpose. Nothing is saved."""
         return coach_run("draft", req)
 
+    @app.post("/api/agent-registry/coach/talk")
+    def coach_talk(req: CoachReq):
+        """One turn of talking with the coach about the agent being made: its answer, and maybe a proposal (name / instruction / tools). The conversation is
+        sent with each turn and kept by the page; the form is sent too, so what the person edited by hand is seen. Nothing is saved."""
+        return coach_run("talk", req)
+
     @app.post("/api/agent-registry/coach/try")
     def coach_try(req: CoachReq):
         """The agent being made, run on a sample text exactly as a loop would run it: the note it would give. Nothing is saved."""
@@ -1447,7 +1921,10 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         office = office_or_400(OUTBOX_OFFICE)
         ag = next((a for a in office.agents if a["key"] == key), None)
         prompt = ""
-        if row["kind"] == "custom":
+        if row["kind"] == "custom" and row["role"] != "critic":
+            from ..workflows.cover_letter import REVIEWER_STYLE, WRITER_STYLE
+            prompt = (WRITER_STYLE if row["role"] == "writer" else REVIEWER_STYLE).format(label=row["label"], text=row["guidance"])
+        elif row["kind"] == "custom":
             prompt = linkless_critic_prompt(row["guidance"])
         elif ag and ag.get("prompt"):
             import importlib
@@ -1500,7 +1977,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
     @app.post("/api/agent-registry/custom")
     def agent_custom_add(req: CustomAgentReq):
         try:
-            a = agents_reg.add_custom(req.label or "", req.guidance or "", req.model or "", req.tools or [], req.budget_usd if req.budget_usd is not None else 0.05)
+            a = agents_reg.add_custom(req.label or "", req.guidance or "", req.model or "", req.tools or [], req.budget_usd if req.budget_usd is not None else 0.05, req.role or "critic")
         except agents_mod.AgentError as e:
             raise HTTPException(400, str(e))
         return next(r for r in agent_rows() if r["key"] == a["id"])
@@ -1525,6 +2002,69 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         except agents_mod.AgentError as e:
             raise HTTPException(409, str(e))
         return {"deleted": cid}
+
+    # ---- chat: talk in plain words, the model calls the agents (docs/design-chat.md) ----
+    chats = Chats(store.db)
+    chat = Chat(store=store, chats=chats, llm_factory=eng.llm_factory, prices=eng.prices, registry=agents_reg, dart_factory=make_dart, link_fetch=fetch_link,
+                dart_cache=Path(data_dir) / "dart_corp_codes.json", defaults=lambda: office_or_400(OUTBOX_OFFICE).clean_settings(global_defaults()))
+
+    def chat_or_404(chat_id: str) -> dict:
+        try:
+            return chats.get(chat_id)
+        except KeyError:
+            raise HTTPException(404, f"chat not found: {chat_id}")
+
+    @app.get("/api/chat/agents")
+    def chat_agents():
+        """The agents a message can call right now (the agent registry's tool permissions apply), and the model a chat starts with."""
+        return {"agents": [{"key": a.key, "label": a.label, "about": a.about, "costly": a.costly, "params": {n: {"about": d, "required": r} for n, (d, r) in a.params.items()}}
+                           for a in chat.agents()], "model": CHAT_DEFAULT_MODEL, "models": sorted(eng.prices), "hchat": not [n for n in ("H_CHAT_API_KEY", "H_CHAT_BASE_URL") if not os.environ.get(n)]}
+
+    @app.get("/api/chats")
+    def chats_list():
+        return {"chats": chats.list()}
+
+    @app.post("/api/chats")
+    def chats_create(req: ChatCreateReq):
+        return clean(chats.create, req.title, req.mode, req.model)
+
+    @app.get("/api/chats/{chat_id}")
+    def chats_get(chat_id: str):
+        return {**chat_or_404(chat_id), "messages": chats.messages(chat_id)}
+
+    @app.put("/api/chats/{chat_id}")
+    def chats_rename(chat_id: str, req: ChatUpdateReq):
+        chat_or_404(chat_id)
+        return clean(chats.update, chat_id, title=req.title)
+
+    @app.delete("/api/chats/{chat_id}")
+    def chats_delete(chat_id: str):
+        chat_or_404(chat_id)
+        return {"deleted": chat_id, "messages": chats.delete(chat_id)}
+
+    @app.get("/api/chats/{chat_id}/progress")
+    def chats_progress(chat_id: str):
+        """Where the message being answered is now (phase, round, agents called so far, time, cost). {"running": false} when nothing is being answered."""
+        chat_or_404(chat_id)
+        return chat.progress(chat_id)
+
+    @app.post("/api/chats/{chat_id}/messages")
+    def chats_send(chat_id: str, req: ChatSendReq):
+        """One message in, the answer out: the new messages in order (the person's, the agents the model called with their results, the answer), and what it
+        cost. The person's message is kept even when no answer could be made (the answer then says why)."""
+        chat_or_404(chat_id)
+        if req.mode == "hchat":
+            missing = [n for n in ("H_CHAT_API_KEY", "H_CHAT_BASE_URL") if not os.environ.get(n)]
+            if missing:
+                raise HTTPException(400, f"실제 LLM 설정이 없습니다 (환경변수 {', '.join(missing)})")
+            if not req.confirm_real:
+                raise HTTPException(400, f"실제 호출은 비용이 듭니다 ({chat_cost_note(req.model or CHAT_DEFAULT_MODEL, eng.prices)}). confirm_real=true 로 확인해 주세요")
+        try:
+            return chat.send(chat_id, req.text, mode=req.mode, model=req.model)
+        except ChatBusy as e:
+            raise HTTPException(409, str(e))
+        except ChatError as e:
+            raise HTTPException(400, str(e))
 
     @app.get("/api/projects/{project_id}/tools")
     def project_tools(project_id: str):
@@ -2036,7 +2576,8 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             raise HTTPException(400, "a document conversion is not re-run from here: upload the file again from the library")
         try:
             overrides = with_prompts(started["workflow"], req.overrides, req.prompt_refs)
-            new_id = eng.create(started["workflow"], started["input"], deep_merge(started["config"], overrides), parent=run_id)
+            link = {k: started[k] for k in ("project_id", "deliverable_id") if started.get(k)}  # a re-run of a project's answer stays that project's answer
+            new_id = eng.create(started["workflow"], started["input"], deep_merge(started["config"], overrides), parent=run_id, link=link)
         except (ValidationError, ValueError) as e:
             raise HTTPException(400, str(e))
         threading.Thread(target=eng.run_pass, args=(new_id,), daemon=True).start()

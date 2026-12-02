@@ -57,10 +57,12 @@ def test_creating_a_project_titles_it_from_the_brief_and_shows_what_is_missing(c
     assert r["project"]["title"] == "A사 · 데이터 엔지니어" and r["project"]["brief"] == {"company": "A사", "role": "데이터 엔지니어"}
     assert r["status"]["key"] == "blocked" and r["deliverables"] == [] and r["resources"] == []
     assert r["readiness"]["blocking"] == ["자소서 문항이 없습니다", "근거로 쓸 내 리소스가 없습니다 (이력서·경험 정리를 붙이세요)"]
-    assert client.post("/api/projects", json={"office": "career", "brief": {"company": "A사"}}).status_code == 400  # role is required
+    only = client.post("/api/projects", json={"office": "career", "brief": {"company": "A사"}})  # the job is optional: pictures fill it, or it is typed later
+    assert only.status_code == 200 and only.json()["project"]["title"] == "A사"
+    assert client.post("/api/projects", json={"office": "career", "brief": {"role": "데이터 엔지니어"}}).status_code == 400  # the company is still required
     assert client.post("/api/projects", json={"office": "code", "brief": {}}).status_code == 400
     assert client.get("/api/projects/nope").status_code == 404
-    assert [p["title"] for p in client.get("/api/projects", params={"office": "career"}).json()] == ["A사 · 데이터 엔지니어"]
+    assert sorted(p["title"] for p in client.get("/api/projects", params={"office": "career"}).json()) == ["A사", "A사 · 데이터 엔지니어"]
 
 
 def test_editing_a_project_keeps_the_title_in_step_with_the_brief_unless_one_is_given(client):
@@ -68,7 +70,7 @@ def test_editing_a_project_keeps_the_title_in_step_with_the_brief_unless_one_is_
     assert client.put(f"/api/projects/{pid}", json={"brief": {"company": "B사", "role": "백엔드"}}).json()["project"]["title"] == "B사 · 백엔드"
     assert client.put(f"/api/projects/{pid}", json={"title": "내가 붙인 이름", "notes": "메모"}).json()["project"]["title"] == "내가 붙인 이름"
     assert client.put(f"/api/projects/{pid}", json={"brief": {"company": "C사", "role": "X"}, "title": "그대로"}).json()["project"]["title"] == "그대로"
-    assert client.put(f"/api/projects/{pid}", json={"brief": {"company": "C사"}}).status_code == 400
+    assert client.put(f"/api/projects/{pid}", json={"brief": {"role": "X"}}).status_code == 400
 
 
 # ---- deliverables ----
@@ -222,12 +224,12 @@ def test_a_projects_own_resources_can_be_listed_including_those_awaiting_a_check
 
 
 def test_the_projects_page_is_served(client):
-    r = client.get("/projects")
+    r = client.get("/v2/projects")
     assert r.status_code == 200 and "프로젝트" in r.text and r.headers["cache-control"] == "no-store"
 
 
 def test_the_resource_room_pages_are_served(client):
-    for path, marker in (("/resources", "자료실"), ("/projects", "자료실")):
+    for path in ("/v2/resources", "/v2/projects"):
         r = client.get(path)
-        assert r.status_code == 200 and marker in r.text and r.headers["cache-control"] == "no-store"
-    assert 'id="rs-frame"' in client.get("/projects").text and "/api/library/resources/upload" in client.get("/resources").text
+        assert r.status_code == 200 and "자료실" in r.text and r.headers["cache-control"] == "no-store"
+    assert "/api/library/resources/upload" in client.get("/v2/resources").text

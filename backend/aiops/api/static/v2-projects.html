@@ -1,0 +1,749 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Ops 프로젝트</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="/v2/base.css">
+<link rel="stylesheet" href="/v2/forms.css">
+<style>
+/* 팝업 (자료실·프롬프트·에이전트: 아직 옛 화면을 그대로 띄움) */
+.modal{position:fixed;inset:0;z-index:50;background:rgba(20,20,19,.45);display:flex;align-items:flex-start;justify-content:center;padding:3vh 12px}
+.modal[hidden]{display:none}
+.mbox{background:var(--bg);border:1px solid var(--line);border-radius:14px;width:min(1080px,100%);height:94vh;display:flex;flex-direction:column;overflow:hidden;resize:both;min-width:360px;min-height:240px;max-width:100%;max-height:96vh;}
+.mhead{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--surface);border-bottom:1px solid var(--line)}
+.mhead .sp{flex:1} .mbox iframe{flex:1;border:0;width:100%;background:var(--bg)}
+.tray{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.th{position:relative;width:72px;height:72px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+.th img{width:100%;height:100%;object-fit:cover;display:block}
+.th button{position:absolute;top:2px;right:2px;width:20px;height:20px;padding:0;border-radius:50%;background:rgba(20,20,19,.65);color:#fff;font-size:13px;line-height:20px}
+.sec,.sub{border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.sec{margin-bottom:14px}
+.sub{margin-top:12px;background:var(--bg)}
+.sec>summary,.sub>summary{cursor:pointer;padding:11px 16px;font-size:13px;font-weight:600;color:var(--ink-2);list-style:none}
+.sub>summary{padding:9px 12px}
+.sec>summary::-webkit-details-marker,.sub>summary::-webkit-details-marker{display:none}
+.sec>summary::before,.sub>summary::before{content:"▸ ";color:var(--ink-3)} .sec[open]>summary::before,.sub[open]>summary::before{content:"▾ "}
+.sec>summary .muted,.sub>summary .muted{font-weight:400;font-size:12px}
+.sec-b{padding:0 16px 14px} .sub>*:not(summary){margin-left:12px;margin-right:12px} .sub[open]{padding-bottom:10px}
+.todo{position:fixed;right:20px;bottom:20px;z-index:20;width:min(300px,calc(100vw - 32px));max-height:60vh;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 28px rgba(20,20,19,.12);font-size:13px}
+.todo-h{display:flex;align-items:center;gap:8px;width:100%;padding:10px 14px;font-weight:600;text-align:left;background:none;color:var(--ink);border-radius:12px}
+.todo-h:hover{background:var(--line-2)}
+.todo-h i{margin-left:auto;font-style:normal;color:var(--ink-3);font-weight:400}
+.todo.bad .todo-h b{color:var(--bad)} .todo.warn .todo-h b{color:var(--wait)} .todo.ok .todo-h b{color:var(--ok)}
+.todo ul{margin:0;padding:0 14px 8px;list-style:none}
+.todo li button{display:block;width:100%;text-align:left;padding:7px 0;border-top:1px solid var(--line-2);background:none;color:var(--ink-2);font-weight:400;border-radius:0}
+.todo li button:hover{color:var(--accent-ink)}
+.todo li button::after{content:" →";color:var(--ink-3)}
+.todo .sub-l{padding:4px 14px 0;font-size:11px;font-weight:600;color:var(--ink-3)}
+.hl{box-shadow:0 0 0 3px var(--accent-bg),0 0 0 4px var(--accent);transition:box-shadow .3s}
+.in-box{min-height:90px} .in-box.over{border-color:var(--accent);background:var(--accent-bg)}
+.drop.flash{border-color:var(--accent);background:var(--accent-bg)}
+.an-pre{white-space:pre-wrap;word-break:break-word;font:inherit;font-size:12px;line-height:1.7;max-height:280px;overflow:auto;margin:6px 12px;color:var(--ink-2)}
+.an-item{padding:7px 0;border-top:1px solid var(--line);font-size:13px;line-height:1.6} .an-item:first-of-type{border-top:0}
+.an-item q{quotes:none} .an-item q::before{content:'“'} .an-item q::after{content:'”'}
+.an-sum{display:grid;gap:5px;margin:2px 0 8px;font-size:13px}
+.an-card ol,.an-card ul{margin:4px 0 4px 18px;padding:0}
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="rail" id="rail" aria-label="주 메뉴"></nav>
+  <script src="/v2/nav.js"></script>
+
+  <section class="main">
+    <aside class="side" aria-label="프로젝트 목록">
+      <div class="side-h"><h1>프로젝트</h1><button class="ghost sm" id="open-lib" type="button">자료실 열기</button></div>
+      <div class="side-b">
+        <div class="card"><h3>새 프로젝트</h3>
+          <div id="n-office-row"><label>오피스</label><select id="n-office"></select></div>
+          <div id="n-fields"></div>
+          <p style="margin:10px 0 0"><button id="n-create" type="button">만들기</button> <span id="n-err" class="err"></span></p>
+        </div>
+        <div class="card"><h3>내 프로젝트</h3><div id="list"></div></div>
+      </div>
+    </aside>
+    <section class="detail" id="detail"><div class="empty">왼쪽에서 프로젝트를 고르거나 새로 만드세요</div></section>
+    <span id="hdr-msg" class="toast muted" role="status"></span>
+    <aside id="todo" class="todo" hidden aria-label="시작 전에 해결할 것"></aside>
+  </section>
+</div>
+<div id="rs-modal" class="modal" hidden><div class="mbox" role="dialog" aria-label="자료실"><div class="mhead"><b id="rs-title">자료실 — 내 리소스</b><span class="sp"></span><span class="muted" style="font-size:12px">올리기 · 붙여넣기 · 글자 확인과 검수 · 삭제</span><button class="ghost sm" id="rs-close" type="button">닫기 (Esc)</button></div><iframe id="rs-frame" title="자료실" src="about:blank"></iframe></div></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt = n => Number(n).toLocaleString();
+async function call(method, path, body) {
+  const r = await fetch(path, {method, headers: {'content-type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail || r.status));
+  return j;
+}
+let offices = {}, officeKey = '', list = [], view = null, libRes = [], ownRes = [], libPrompts = [], pending = [], reviewing = null;
+const office = () => offices[view ? view.project.office : officeKey];
+
+/* ---------- forms generated from the office's declaration ---------- */
+function promptOptions(role, v) {  // the latest version of a library prompt, or one pinned
+  const mine = libPrompts.filter(p => p.role === role);
+  return `<option value="">내장 기본</option>${mine.map(p => `<option value="${esc(p.name)}" ${v === p.name ? 'selected' : ''}>${esc(p.name)} (최신)</option>`
+    + [...p.versions].reverse().map(x => `<option value="${esc(p.name)}@${x.version}" ${v === p.name + '@' + x.version ? 'selected' : ''}>${esc(p.name)}@${x.version}</option>`).join('')).join('')}`;
+}
+async function refreshPromptSelects() {  // after the prompt maker popup closes: only the pickers are redrawn, nothing typed is lost
+  libPrompts = await call('GET', '/api/library/prompts');
+  document.querySelectorAll('#settings select[data-f^=prompt_]').forEach(sel => { const v = sel.value; sel.innerHTML = promptOptions(sel.dataset.f.slice(7), v); sel.value = v; });
+}
+function fieldHtml(f, v, pre) {
+  const range = f.type === 'decimal' && f.min !== undefined && f.max !== undefined ? ` <span class="muted">(${f.min} ~ ${f.max})</span>` : '';  // the limits a save is checked against
+  const id = `${pre}-${f.name}`, lab = `<label for="${id}">${esc(f.label)}${range}${f.required ? ' *' : ''}</label>`;
+  v = v ?? f.default ?? '';
+  if (f.type === 'bool') return `<label style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="${id}" data-f="${esc(f.name)}" data-bool style="width:auto" ${v ? 'checked' : ''}> ${esc(f.label)}</label>`;
+  if (f.name.startsWith('prompt_')) return lab + `<select id="${id}" data-f="${esc(f.name)}">${promptOptions(f.name.slice(7), v)}</select>`;  // a library prompt for this agent
+  if (f.name.startsWith('guidance_')) return lab + `<textarea id="${id}" data-f="${esc(f.name)}" placeholder="대충 적고 아래 버튼으로 다듬을 수 있습니다 (이 에이전트의 기본 규칙과 출력 형식은 바뀌지 않습니다)">${esc(v)}</textarea>`
+    + `<div style="margin:2px 0 6px"><button class="ghost sm" type="button" data-act="refine" data-g="${esc(f.name)}">LLM으로 다듬기</button> <span class="muted" data-refine-msg="${esc(f.name)}" style="font-size:12px"></span></div>`;
+  if (f.type === 'textarea') return lab + `<textarea id="${id}" data-f="${esc(f.name)}">${esc(v)}</textarea>`;
+  if (f.type === 'select') return lab + `<select id="${id}" data-f="${esc(f.name)}">${f.options.map(o => `<option value="${esc(o)}" ${o === v ? 'selected' : ''}>${esc(f.option_labels?.[o] ?? o)}</option>`).join('')}</select>`;
+  return lab + `<input id="${id}" data-f="${esc(f.name)}" type="${f.type === 'number' || f.type === 'decimal' ? 'number' : 'text'}" ${f.type === 'number' ? 'min="' + (f.min ?? 1) + '"' : f.type === 'decimal' ? 'step="any"' : ''} value="${esc(v)}">`;
+}
+const readFields = el => Object.fromEntries([...el.querySelectorAll('[data-f]')].map(e => [e.dataset.f, e.dataset.bool !== undefined ? e.checked : e.value]));
+const say = (t, bad) => { $('#hdr-msg').innerHTML = t ? `<span class="${bad ? 'err' : ''}">${esc(t)}</span>` : ''; };
+
+/* ---------- project list and creation ---------- */
+function renderNew() {  // 처음에는 회사 이름만. 직무·문항은 만든 뒤 프로젝트에서 넣는다
+  const o = offices[$('#n-office').value]; officeKey = o.key;
+  const need = o.brief_fields.filter(f => f.required);
+  $('#n-fields').innerHTML = (need.length ? need : o.brief_fields).map(f => fieldHtml(f, '', 'n')).join('');
+}
+
+/* ---------- 공고·문항 넣기: 붙여넣은 글과 이미지를 AI가 읽어 문항과 직무 요건으로 나눠 프로젝트에 넣는다 ---------- */
+const KEYS = ['jd', 'q'];  // jd: the posting (job requirements), q: the cover-letter questions. Each: one box taking text or pictures
+const fresh = k => ({staged: [], draft: k === 'jd' ? null : '', note: ''});  // jd: draft null = nothing typed yet, show the saved text  // staged: {f: File, url: object URL for the thumbnail}; draft: the text typed so far (the page is redrawn by other actions)
+let box = {jd: fresh('jd'), q: fresh('q')}, lastBox = 'q';
+/* ---------- 공유한 공고: 한 번 저장해 두면 다른 프로젝트에서 불러다 쓴다 (불러오기는 입력칸에 채울 뿐, 저장은 사람이 합니다) ---------- */
+let postings = [], shareMsg = '';  // shareMsg: what the last share said, kept across the redraw of the list
+const postingDate = t => String(t || '').slice(0, 10);
+async function loadPostings() {
+  const el = $('#jd-share'); if (!el || !view) return;
+  try { postings = await call('GET', '/api/postings'); } catch (e) { postings = []; }
+  paintPostings();
+}
+function paintPostings() {
+  const el = $('#jd-share'); if (!el || !view) return;
+  const mine = (view.project.brief || {}).company || '';
+  const rows = [...postings].sort((a, b) => (b.company === mine) - (a.company === mine));
+  el.innerHTML = `<details class="sub" data-sec="postings"${op('postings')}><summary>공유한 공고 <span class="muted">${postings.length}개 · 다른 프로젝트에서 불러다 쓸 수 있게 저장해 둔 공고</span></summary>
+    <div style="margin:8px 12px"><button class="ghost sm" type="button" data-act="post-share">이 프로젝트의 공고 공유하기</button>
+      <div class="muted" style="font-size:12px;margin-top:4px">저장한 공고가 공유됩니다. 같은 프로젝트에서 다시 공유하면 그 공고가 새 글로 바뀝니다. 공유한 공고는 내 자료가 아니라서 새 프로젝트에 저절로 붙지 않습니다.</div>
+      <div id="share-msg" class="muted" style="font-size:12px;margin-top:4px">${shareMsg}</div></div>
+    ${rows.length ? rows.map(r => `<div class="res"><span class="nm"><b>${esc(r.name)}</b>${r.company && r.company === mine ? ' <span class="tag ok">같은 회사</span>' : ''}
+        <span class="muted"> ${fmt(r.chars)}자 · ${postingDate(r.updated_at)}</span>
+        <div class="muted" style="font-size:12px">${esc(r.preview)}</div></span>
+        <button class="ghost sm" data-act="post-use" data-id="${esc(r.id)}">이 프로젝트로 불러오기</button><button class="ghost sm" data-act="post-del" data-id="${esc(r.id)}">삭제</button></div>`).join('') : '<div class="muted" style="margin:6px 12px;font-size:13px">아직 공유한 공고가 없습니다.</div>'}</details>`;
+}
+/* ---------- 공유한 문항: 프로젝트의 문항(제목·글자 수 제한·유형·지침, 쓴 답변은 제외)을 저장해 두고 다른 프로젝트에서 가져온다. 가져오기는 기존 문항 뒤에 더할 뿐입니다 ---------- */
+let qsets = [], qShareMsg = '';
+async function loadQsets() {
+  const el = $('#q-share'); if (!el || !view) return;
+  try { qsets = await call('GET', '/api/question-sets'); } catch (e) { qsets = []; }
+  const mine = (view.project.brief || {}).company || '';
+  const rows = [...qsets].sort((a, b) => (b.company === mine) - (a.company === mine));
+  el.innerHTML = `<details class="sub" data-sec="qsets"${op('qsets')}><summary>공유한 문항 <span class="muted">${qsets.length}개 · 다른 프로젝트에서 가져다 쓸 수 있게 저장해 둔 문항</span></summary>
+    <div style="margin:8px 12px"><button class="ghost sm" type="button" data-act="qset-share">이 프로젝트의 문항 공유하기</button>
+      <div class="muted" style="font-size:12px;margin-top:4px">문항 제목, 글자 수 제한, 유형, 작성 지침이 저장됩니다 (쓴 답변은 제외). 같은 프로젝트에서 다시 공유하면 그 묶음이 바뀝니다. 가져오면 지금 문항 뒤에 더해지고, 제목이 같은 문항은 건너뜁니다.</div>
+      <div id="qset-msg" class="muted" style="font-size:12px;margin-top:4px">${qShareMsg}</div></div>
+    ${rows.length ? rows.map(r => `<div class="res"><span class="nm"><b>${esc(r.name)}</b>${r.company && r.company === mine ? ' <span class="tag ok">같은 회사</span>' : ''}
+        <span class="muted"> ${postingDate(r.updated_at)}</span>
+        <div class="muted" style="font-size:12px">${r.titles.map((t, i) => `${i + 1}. ${esc(t)}`).join('<br>')}</div></span>
+        <button class="ghost sm" data-act="qset-use" data-id="${esc(r.id)}">이 프로젝트로 가져오기</button><button class="ghost sm" data-act="qset-del" data-id="${esc(r.id)}">삭제</button></div>`).join('') : '<div class="muted" style="margin:6px 12px;font-size:13px">아직 공유한 문항이 없습니다.</div>'}</details>`;
+}
+async function loadJd() {  // the saved text, unless there are unsaved edits (draft)
+  const t = $('#jd-text'); if (!t || !view) return;
+  if (box.jd.draft !== null) { t.value = box.jd.draft; return; }
+  const pid = view.project.id;
+  try { const r = await call('GET', `/api/projects/${pid}/jd`); if (view && view.project.id === pid && $('#jd-text') && box.jd.draft === null) $('#jd-text').value = r.text; }
+  catch (e) { say(e.message, true); }
+}
+function inputHtml(k, placeholder) {
+  return `<textarea id="${k}-text" class="in-box" data-box="${k}" placeholder="${placeholder}"></textarea>
+    <div id="${k}-tray"></div>
+    <p style="margin:8px 0 0"><button data-act="ingest" data-box="${k}">넣기</button> <button class="ghost" type="button" data-pick="${k}">이미지 고르기</button>
+      <span class="muted" style="font-size:12px">이미지가 있으면 AI가 읽어 채우고, 없으면 글이 그대로 들어갑니다 · 이미지는 Ctrl+V·끌어놓기</span>
+      <input id="${k}-file" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif" style="display:none"></p>
+    <div id="${k}-note" class="muted" style="font-size:12px;margin-top:8px">${box[k].note}</div>`;
+}
+function renderTrays() {
+  const go = $('#jd-go'); if (go) go.textContent = box.jd.staged.length ? '이미지 읽어서 채우기' : '저장';  // one button: pictures are read into the form, then (none left) it saves
+  for (const k of KEYS) { const t = $(`#${k}-tray`); if (t) t.innerHTML = box[k].staged.length ? `<div class="tray">${box[k].staged.map((x, i) => `<span class="th"><img src="${x.url}" alt="이미지 ${i + 1}"><button type="button" data-rm="${i}" data-box="${k}" aria-label="빼기">×</button></span>`).join('')}</div>` : ''; }
+}
+function stagePictures(k, files) {
+  const imgs = files.filter(f => f.type.startsWith('image/'));
+  if (!imgs.length) { say('이미지 파일(PNG·JPG·WEBP·GIF)만 넣을 수 있습니다', true); return; }
+  imgs.forEach(f => box[k].staged.push({f, url: URL.createObjectURL(f)}));
+  renderTrays(); lastBox = k;
+  const d = $(`#${k}-text`); if (d) { d.scrollIntoView({block: 'nearest', behavior: 'smooth'}); d.classList.add('over'); setTimeout(() => d.classList.remove('over'), 900); }  // show where it went
+}
+function clearTray(k) { for (const key of k ? [k] : KEYS) { box[key].staged.forEach(x => URL.revokeObjectURL(x.url)); box[key].staged = []; } renderTrays(); }
+const boxOf = e => e.target.closest && e.target.closest('.in-box');
+$('#detail').addEventListener('click', e => {
+  const g = e.target.closest('[data-go]'); if (g) return goTo(g.dataset.go);
+  const pick = e.target.closest('[data-pick]'); if (pick) return $(`#${pick.dataset.pick}-file`).click();
+  const rm = e.target.closest('[data-rm]');
+  if (rm) { const k = rm.dataset.box, [x] = box[k].staged.splice(+rm.dataset.rm, 1); URL.revokeObjectURL(x.url); renderTrays(); }
+});
+$('#detail').addEventListener('input', e => { const t = boxOf(e); if (t) box[t.dataset.box].draft = t.value; });
+$('#detail').addEventListener('focusin', e => { const t = boxOf(e); if (t) lastBox = t.dataset.box; });
+$('#detail').addEventListener('change', e => { if (/^(jd|q)-file$/.test(e.target.id)) { stagePictures(e.target.id.split('-')[0], [...e.target.files]); e.target.value = ''; } });
+['dragenter', 'dragover'].forEach(ev => $('#detail').addEventListener(ev, e => { const t = boxOf(e); if (t) { e.preventDefault(); t.classList.add('over'); } }));
+['dragleave', 'drop'].forEach(ev => $('#detail').addEventListener(ev, e => { const t = boxOf(e); if (t) { e.preventDefault(); t.classList.remove('over'); } }));
+$('#detail').addEventListener('drop', e => { const t = boxOf(e); if (t) stagePictures(t.dataset.box, [...e.dataTransfer.files]); });
+/* 클립보드의 이미지(캡처 등)를 Ctrl+V로 붙여넣기: 글자만 있는 붙여넣기는 그대로 둔다.
+   커서가 있는 칸(공고 / 문항)에 모으고, 어느 칸도 아니면 마지막에 쓴 칸에 모은다. "자료 직접 추가" 칸 안에서 붙이면 그 자료로 바로 올린다 */
+addEventListener('paste', e => {
+  const imgs = [...(e.clipboardData ? e.clipboardData.files : [])].filter(f => f.type.startsWith('image/'));
+  if (!imgs.length) return;
+  e.preventDefault();
+  if (!view) { say('먼저 프로젝트를 만들거나 고르세요', true); return; }
+  const t = boxOf(e), card = e.target.closest && e.target.closest('#detail .card');
+  if (!t && card && card.querySelector('#drop')) { $('#own-msg').textContent = `클립보드 이미지 ${imgs.length}장을 올리는 중…`; return uploadFiles(imgs); }
+  stagePictures(t ? t.dataset.box : lastBox, imgs);
+});
+async function loadList() {
+  list = await call('GET', '/api/projects?office=' + encodeURIComponent(officeKey));
+  $('#list').innerHTML = list.length ? list.map(p => `<div class="pj ${view && view.project.id === p.id ? 'sel' : ''}" data-id="${esc(p.id)}"><b>${esc(p.title)}</b>
+      <small>문항 ${p.deliverables}개 · 최종본 ${p.finals}개</small></div>`).join('') : '<div class="muted">아직 없습니다</div>';
+}
+$('#list').onclick = e => { const el = e.target.closest('.pj'); if (el) openProject(el.dataset.id); };
+$('#n-office').onchange = renderNew;
+async function autoAttach(pid) {  // 내 자료실의 검수 완료 자료를 근거로 자동 연결 (빼고 싶으면 프로젝트에서 뺀다)
+  const o = offices[officeKey]; let rs = [];
+  try { rs = await call('GET', '/api/library/resources'); } catch (e) { return; }
+  for (const r of rs) if (r.review_status === 'verified') { try { await call('POST', `/api/projects/${pid}/resources`, {resource_id: r.id, role: o.default_library_role}); } catch (e) { /* the project still opens */ } }
+}
+$('#n-create').onclick = async () => {
+  $('#n-err').textContent = '';
+  try {
+    const v = await call('POST', '/api/projects', {office: officeKey, brief: readFields($('#n-fields'))});
+    await autoAttach(v.project.id); renderNew(); await openProject(v.project.id);
+  } catch (e) { $('#n-err').textContent = e.message; }
+};
+
+/* ---------- one project ---------- */
+async function refreshAux() {
+  libRes = await call('GET', '/api/library/resources');
+  libPrompts = await call('GET', '/api/library/prompts');
+  ownRes = await call('GET', '/api/library/resources?owner_project_id=' + view.project.id);
+}
+let todoOpen = true;
+const todoTarget = m => /문항이 없|글자 수 제한/.test(m) ? '#dels' : /직무 설명/.test(m) ? '#jd' : /리소스|자료/.test(m) ? '#res' : '';  // where a line of the check can be fixed
+function renderTodo() {
+  const t = $('#todo'); if (!t) return;
+  if (!view) { t.hidden = true; return; }
+  const rd = view.readiness, nb = rd.blocking.length, nw = rd.warnings.length;
+  const line = m => { const to = todoTarget(m); return `<li>${to ? `<button type="button" data-go="${to}">${esc(m)}</button>` : esc(m)}</li>`; };
+  t.className = 'todo ' + (nb ? 'bad' : nw ? 'warn' : 'ok'); t.hidden = false;
+  t.innerHTML = `<button class="todo-h" type="button" data-fold><b>${nb ? `시작 전에 해결할 것 ${nb}` : nw ? '시작할 수 있습니다' : '준비됨 ✓'}</b><i>${nb || nw ? (todoOpen ? '접기' : '펼치기') : ''}</i></button>`
+    + (todoOpen && (nb || nw) ? (nb ? `<ul>${rd.blocking.map(line).join('')}</ul>` : '') + (nw ? `<div class="sub-l">${nb ? '참고' : '결과를 약하게 만들 수 있는 점'}</div><ul>${rd.warnings.map(line).join('')}</ul>` : '') : '');
+}
+function goTo(sel) {
+  const to = $(sel); if (!to) return;
+  to.scrollIntoView({behavior: 'smooth', block: 'start'}); to.classList.add('hl'); setTimeout(() => to.classList.remove('hl'), 1400);
+  const tb = to.querySelector('textarea.in-box'); if (tb && (sel === '#jd' || !view.deliverables.length)) tb.focus({preventScroll: true});  // an empty input is waiting for text
+}
+$('#todo').onclick = e => {
+  if (e.target.closest('[data-fold]')) { todoOpen = !todoOpen; return renderTodo(); }
+  const go = e.target.closest('[data-go]'); if (go) goTo(go.dataset.go);
+};
+async function ensureReal() {  // 가짜는 쓰지 않는다: 프로젝트의 LLM 설정이 실제가 아니면 실제로 바꿔 둔다
+  if (view && view.settings && view.settings.mode !== 'hchat') {
+    try { view = await call('PUT', '/api/projects/' + view.project.id, {settings: {...view.settings, mode: 'hchat'}}); } catch (e) { say(e.message, true); }
+  }
+}
+async function openProject(id) {
+  view = await call('GET', '/api/projects/' + id); await ensureReal(); pending = []; reviewing = null; clearTray(); box = {jd: fresh('jd'), q: fresh('q')}; shareMsg = '';
+  await refreshAux(); render(); await loadList(); history.replaceState(null, '', '#' + id);
+}
+async function apply(promise) {  // an action that returns the project view
+  try { view = await promise; await ensureReal(); say(''); await refreshAux(); render(); await loadList(); }
+  catch (e) { say(e.message, true); }
+}
+function render() {
+  const el = $('#detail');
+  if (!view) { el.innerHTML = '<div class="empty">왼쪽에서 프로젝트를 고르거나 새로 만드세요</div>'; renderTodo(); return; }
+  const o = office(), p = view.project, rd = view.readiness, labels = o.role_labels;
+  const kind = Object.entries(o.deliverable_kinds)[0], kinds = Object.entries(o.deliverable_kinds);
+  const attachedIds = new Set(view.resources.map(r => r.id));
+  el.innerHTML = `
+    <div class="card"><div style="display:flex;gap:8px;align-items:center"><h3 style="margin:0;flex:1">${esc(o.label)} · 프로젝트</h3>
+      ${view.status && view.status.label ? `<span class="tag">${esc(view.status.label)}</span>` : ''}<button class="ghost sm" data-act="del-project">프로젝트 삭제</button></div>
+      <h2 style="margin:6px 0 8px;font-size:18px">${esc(p.title)}</h2></div>
+
+    <div class="card" id="jd"><h3>공고 · 직무 요건 <span class="muted" style="font-weight:400">글을 붙여넣거나 이미지(Ctrl+V)로 — 이미지는 AI가 읽어 아래 칸에 채웁니다. 고치고 저장하면 됩니다</span></h3>
+      <textarea id="jd-text" class="in-box" data-box="jd" style="min-height:200px" placeholder="공고의 직무 요건(담당업무, 자격요건, 우대사항 …)을 붙여넣기"></textarea>
+      <div id="jd-tray"></div>
+      <p style="margin:8px 0 0"><button id="jd-go" data-act="jd-go">저장</button> <button class="ghost" type="button" data-pick="jd">이미지 고르기</button> <span class="muted" style="font-size:12px">저장하기 전에는 아무것도 쓰이지 않습니다 · 저장한 뒤에도 얼마든지 다시 고칠 수 있습니다</span>
+        <input id="jd-file" type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif" style="display:none"></p>
+      <div id="jd-note" class="muted" style="font-size:12px;margin-top:8px">${box.jd.note}</div>
+      <div id="jd-share"></div></div>
+
+    <div class="card" id="dels"><h3>${esc(kinds.length === 1 ? kind[1].label : '산출물')} (${view.deliverables.length})</h3>
+      ${inputHtml('q', '자기소개서 문항을 붙여넣기: 한 문항이든 여러 문항이든 (번호나 빈 줄로 구분 · "(500자 이내)"는 글자 수 제한으로)')}
+      <div style="margin-top:12px">${view.deliverables.map((d, i) => renderDeliverable(d, i, o)).join('') || '<div class="muted">아직 없습니다 — 위 칸에 자기소개서 문항을 붙여넣으세요</div>'}</div>
+      <div id="q-share"></div></div>
+
+    ${o.pipeline_steps && o.pipeline_steps.length ? '<div class="card" id="pipeline"><h3>자동 진행 — 전체 시작 한 번으로 기업 분석 · 문항 분석 · 매칭 · 작성 · 점검</h3><div id="pl-body" class="muted">불러오는 중…</div></div>' : ''}
+
+    ${o.pipeline_steps && o.pipeline_steps.length ? '<div class="card" id="analysis"><h3>분석 결과 — 작성자가 읽는 회사·문항 자료 <button class="ghost sm" data-act="analysis" style="float:right">새로고침</button></h3><div id="an-body" class="muted">불러오는 중…</div></div>' : ''}
+
+    ${view.deliverables.length ? '<div class="card" id="report"><h3>최종 보고 — 답변을 한곳에서 읽고 복사 <button class="ghost sm" data-act="report" style="float:right">새로고침</button></h3><div id="rp-body" class="muted">불러오는 중…</div></div>' : ''}
+
+    <div class="card" id="res"><h3>자료 — 이 프로젝트가 쓰는 것 <span class="muted" style="font-weight:400">(내 자료실의 검수 완료 자료는 새 프로젝트에 자동으로 붙습니다)</span></h3>
+      ${view.resources.length ? view.resources.map(r => `<div class="res"><span class="nm"><b>${esc(r.name)}</b> <span class="tag">${esc(labels[r.role] ?? r.role)}</span>
+        ${r.review_status !== 'verified' ? '<span class="tag warn">검수 전</span>' : ''}${r.owner_project_id ? '<span class="tag">이 프로젝트 전용</span>' : ''}</span>
+        <span class="muted">${esc(r.source_type)} · ${fmt(r.chars)}자</span><button class="ghost sm" data-act="detach" data-id="${esc(r.id)}">빼기</button></div>`).join('') : '<div class="muted">아직 없습니다</div>'}
+
+      <div id="libsel">${libSelectHtml(o, labels, attachedIds)}</div>
+
+      <details class="sub" data-sec="ownadd"${op('ownadd')}><summary>자료 직접 추가 <span class="muted">붙여넣기 · 파일 · 이미지</span></summary>
+      <h3 style="margin-top:14px">이 프로젝트 전용 자료 추가 <span class="muted" style="text-transform:none">(직무 설명 등 · 붙여넣기 또는 파일·이미지)</span></h3>
+      <div class="row"><div><label>역할</label><select id="own-role">${o.resource_roles.map(r => `<option value="${esc(r)}" ${r === o.default_own_role ? 'selected' : ''}>${esc(labels[r])}</option>`).join('')}</select></div>
+        <div><label>이름</label><input id="own-name" placeholder="예: 직무 설명"></div></div>
+      <textarea id="own-text" placeholder="텍스트를 붙여넣기" style="margin-top:6px"></textarea>
+      <p style="margin:6px 0 0"><button class="ghost" data-act="paste">붙여넣은 글 추가</button></p>
+      <div id="drop" class="drop">PDF · 이미지 · TXT · MD 파일을 끌어다 놓거나 이미지는 <b>Ctrl+V</b>로 붙여넣거나 <u>클릭해서 고르기</u><input id="file" type="file" multiple style="display:none" accept=".pdf,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp,.gif"></div>
+      <div id="own-msg" class="muted" style="font-size:12px;margin-top:6px"></div></details>
+      <div id="pending"></div>
+      ${renderOwn(labels)}
+    </div>
+
+    ${o.agents.some(a => a.key === 'matcher') ? matchingHtml() : ''}
+
+    <details class="sec" data-sec="brief"${op('brief')}><summary>기본 정보 <span class="muted">회사 · 직무 · 공고 링크 · 메모</span></summary><div class="sec-b" id="brief">${o.brief_fields.map(f => fieldHtml(f, p.brief[f.name], 'b')).join('')}
+      <label>메모</label><textarea data-notes>${esc(p.notes)}</textarea>
+      <p style="margin:8px 0 0"><button data-act="save-brief">저장</button></p></div></details>
+
+    <details class="sec" data-sec="settings"${op('settings')}><summary>고급 설정 <span class="muted">에이전트 · 모델 · 예산 · 프롬프트 (보통은 건드릴 필요 없음)</span></summary><div class="sec-b" id="settings">
+      <div class="muted" style="font-size:12px">일하는 에이전트: ${o.agents.map(a => esc(a.label)).join(', ')}. 문항 하나를 쓸 때마다 적용됩니다. 항상 실제 게이트웨이로 호출합니다 (과금).</div>
+      <div class="row">${o.run_settings_fields.filter(f => f.type !== 'bool' && f.type !== 'json' && f.name !== 'mode').map(f => `<div>${fieldHtml(f, view.settings[f.name], 's')}</div>`).join('')}</div>
+      ${o.run_settings_fields.filter(f => f.type === 'bool').map(f => fieldHtml(f, view.settings[f.name], 's')).join('')}
+      <p style="margin:8px 0 0"><button data-act="save-settings">설정 저장</button> <span id="st-msg" style="font-size:13px"></span> <button class="ghost" type="button" data-act="open-prompts">📝 프롬프트 작가 — 작성자·심사자 프롬프트를 LLM으로 만들기</button> <button class="ghost" type="button" data-act="open-agents">🧩 에이전트 추가·순서</button></p></div></details>`;
+  renderPending(); renderTrays(); renderTodo(); loadJd(); loadPostings(); loadQsets(); $('#q-text').value = box.q.draft;
+  report = null; loadPipeline(); loadAnalysis(); if (view.deliverables.length) loadReport();
+}
+function matchingHtml() {  // what the job asks for against my material; the gaps ask me, and what I answer becomes evidence
+  const m = view.matching, st = view.settings;
+  const head = `<h3>매칭표 — 공고가 요구하는 것 ↔ 내 자료</h3>
+    <p style="margin:0 0 6px"><button class="ghost" data-act="match">🧭 ${m ? '다시 분석' : '매칭표 만들기'}</button>
+    <span class="muted" style="font-size:12px">직무 설명의 요구사항마다 내 자료에서 근거 구절을 찾습니다 · 모델 ${esc(st.model_matcher)} · 예산 $${st.matching_budget_usd} 이내 · 직무 설명과 근거 자료가 필요합니다</span></p>`;
+  if (!m) return '';  // made by 전체 시작; until then there is nothing to answer
+  const open = m.requirements.filter(r => r.status === 'gap' && !(m.answers[r.requirement] || '').trim()).length;
+  const rows = m.requirements.map(r => {
+    const ans = m.answers[r.requirement] || '', ask = r.status === 'gap' || r.ask || ans;
+    return `<div class="mrow ${r.status}"><div class="mhd"><span class="tag ${r.status === 'covered' ? 'ok' : 'warn'}">${r.status === 'covered' ? '근거 있음' : ans.trim() ? '직접 답함' : '근거 없음'}</span> <b>${esc(r.requirement)}</b></div>
+      <div class="muted" style="font-size:12px">공고: “${esc(r.jd_quote)}”</div>
+      ${r.evidence.map(e => `<div class="ev">내 자료 <span class="muted">(${esc(e.res_name)})</span>: “${esc(e.quote)}”</div>`).join('')}
+      ${ask ? `<div class="muted" style="font-size:12px;margin-top:4px">${esc(r.ask || '보충할 내용이 있으면 적으세요')}</div><textarea data-req="${esc(r.requirement)}" placeholder="경험·역할·수치를 사실대로 적으세요 (적은 내용만 글에 쓰입니다)">${esc(ans)}</textarea>` : ''}</div>`;
+  }).join('');
+  const dr = m.dropped || {};
+  return `<div class="card" id="matching">${head}
+    ${m.stale ? '<div class="rd warn"><b>자료가 바뀌었습니다</b> — 이 표는 바뀌기 전 자료로 만든 것입니다. 다시 분석하세요 (적어 둔 답은 남아 있습니다).</div>' : ''}
+    ${m.warnings.length ? `<div class="rd warn"><ul>${m.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul></div>` : ''}
+    <div class="unv">표는 모델이 만들었고, <b>코드는 인용한 구절이 공고·내 자료 원문에 정말 있는지만</b> 확인했습니다. 그 구절이 요구사항을 실제로 뒷받침하는지는 직접 읽고 판단하세요. 근거 있음 ${m.requirements.length - m.requirements.filter(r => r.status === 'gap').length}개 · 근거 없음 ${m.requirements.filter(r => r.status === 'gap').length}개${open ? ` (답하지 않은 것 ${open}개)` : ''}.</div>
+    ${rows}
+    <p style="margin:8px 0 0"><button data-act="save-answers">답변 저장</button> <span class="muted" style="font-size:12px">저장하면 이 프로젝트의 근거 자료 “추가 정보 (직접 입력)”으로 붙어 다음 초안부터 쓰입니다.</span></p></div>`;
+}
+/* ---------- run it all, and the report ---------- */
+let plan = null, chosenSteps = null, report = null;
+const openSec = new Set(); const op = id => (openSec.has(id) || (id === 'ownadd' && pending.length)) ? ' open' : '';
+const WILL = {run: ['실행', 'ok'], skip: ['건너뜀', ''], off: ['꺼짐', '']};
+const PL_STATE = {done: '완료', stopped: '중지됨', failed: '실패', running: '진행 중'};
+function blockedHtml() {  // what keeps the start-all run from starting, each line a way to the part that fixes it
+  const bl = view.readiness.blocking; if (!bl.length) return '';
+  return `<div class="rd bad" style="margin:8px 0 0"><b>시작하려면 먼저</b><ul>${bl.map(m => { const to = todoTarget(m); return `<li>${to ? `<button class="ghost sm" type="button" data-go="${to}">${esc(m)} →</button>` : esc(m)}</li>`; }).join('')}</ul></div>`;
+}
+async function loadPipeline() {
+  const body = $('#pl-body'); if (!body || !view) return;
+  const pid = view.project.id;
+  try { plan = await call('GET', `/api/projects/${pid}/pipeline` + (chosenSteps ? '?steps=' + chosenSteps.join(',') : '')); }
+  catch (e) { body.textContent = e.message; return; }
+  const pl = view.pipeline;
+  const last = pl ? `<div class="unv" style="margin-top:8px"><b>마지막 실행: ${PL_STATE[pl.state] || pl.state}</b>${pl.state === 'running' && pl.label ? ' — ' + esc(pl.label) + (pl.note ? ' · ' + esc(pl.note) : '') : ''}
+      ${pl.message ? '<div>' + esc(pl.message) + '</div>' : ''}
+      <div class="muted">${pl.steps.map(x => esc(x.label) + ' ' + ({done: '✓', skipped: '건너뜀', failed: '✘', stopped: '멈춤', running: '…'}[x.outcome] || x.outcome) + (x.note ? ' (' + esc(x.note) + ')' : '')).join(' → ')}</div></div>` : '';
+  body.className = '';
+  body.innerHTML = `<details class="sub" data-sec="steps"${op('steps')}><summary>단계 선택 <span class="muted">(${plan.steps.filter(x => x.enabled && x.will === 'run').length}개 실행)</span></summary>${plan.steps.map(x => `<label class="res" style="cursor:pointer"><input type="checkbox" data-step="${esc(x.key)}" ${x.enabled ? 'checked' : ''} ${plan.active ? 'disabled' : ''}>
+      <span class="nm"><b>${esc(x.label)}</b> <span class="tag ${(WILL[x.will] || [])[1] || ''}">${(WILL[x.will] || [x.will])[0]}</span> <span class="muted">${esc(x.reason)}</span></span>
+      <span class="muted">${x.will === 'run' && x.est_usd ? '최대 $' + x.est_usd : ''}</span></label>`).join('')}</details>
+    <div class="muted" style="font-size:12px;margin-top:6px">${plan.mode === 'hchat' ? `실제 게이트웨이 · 최악 합계 약 $${plan.total_est_usd}` : '가짜 LLM (무료)'} · 프로젝트 예산 $${plan.budget_usd} · 지금까지 $${plan.spent_usd}.
+      이미 끝난 것은 건너뛰므로 다시 시작하면 이어서 합니다. 승인 대기 중인 답변이 있어도 다음 문항을 계속 씁니다. 예산을 넘을 수 있으면 그 단계 전에 멈춥니다.</div>
+    <p style="margin:8px 0 0">${plan.active ? '<button class="warn" data-act="pl-stop">중지</button> <span class="muted" style="font-size:12px">진행 중인 호출 하나는 끝까지 갑니다</span>' : `<button class="ok" data-act="go-pick" ${plan.steps.some(x => x.enabled && x.will === 'run') && !view.readiness.blocking.length ? '' : 'disabled'}>다음: 에이전트 고르기 →</button> <button class="ghost" data-act="pl-start" ${plan.steps.some(x => x.enabled && x.will === 'run') && !view.readiness.blocking.length ? '' : 'disabled'}>전체 시작 (지금 구성 그대로)</button>`}</p>${plan.active ? '' : blockedHtml()}${last}`;
+}
+/* what the start-all run found out before writing: the company's disclosure facts (code), the web brief (checked quotations), the plan of each question */
+const DART_SEC = {company: '기업개황', disclosures: '공시 목록', employees: '직원 현황', financials: '재무 요약', business: '사업의 내용'};
+const safeUrl = u => /^https?:\/\//.test(u || '') ? u : '';
+async function loadAnalysis() {
+  const body = $('#an-body'); if (!body || !view) return;
+  const pid = view.project.id;
+  try {
+    const [c, b, q] = await Promise.all(['company', 'company/brief', 'questions'].map(x => call('GET', `/api/projects/${pid}/${x}`)));
+    if (view && view.project.id === pid && $('#an-body')) { body.className = ''; body.innerHTML = analysisHtml(c, b, q); }
+  } catch (e) { if ($('#an-body')) $('#an-body').textContent = e.message; }
+}
+function analysisHtml(c, b, q) {
+  const line = (ok, t) => `<div><span class="tag ${ok ? 'ok' : 'warn'}">${ok ? '✓' : '없음'}</span> ${t}</div>`;
+  const cards = q.state === 'done' ? Object.values(q.cards || {}) : [];
+  const items = b.state === 'done' ? b.items || [] : [];
+  const sections = c.state === 'done' ? Object.entries(DART_SEC).map(([k, l]) => `${l} ${c.sections && c.sections[k] ? '✓' : '✗'}`).join(' · ') : '';
+  const sum = `<div class="an-sum">
+    ${line(c.state === 'done', c.state === 'done' ? `<b>공시 (OpenDART)</b> ${esc(c.corp_name)} · ${esc(c.queried)} 조회 <span class="muted">— ${sections}</span>` : '<b>공시 (OpenDART)</b> 아직 가져오지 않았습니다 <span class="muted">(전체 시작의 “기업 분석 (공시)” 단계가 가져옵니다)</span>')}
+    ${line(b.state === 'done', b.state === 'done' ? `<b>웹 브리프</b> 직무에 맞는 회사 이야기 ${items.length}개 (인용 확인됨)${b.stale ? ' · <span class="tag warn">자료가 바뀌어 오래됨</span>' : ''}` : '<b>웹 브리프</b> 아직 없습니다')}
+    ${line(q.state === 'done', q.state === 'done' ? `<b>문항 분석</b> ${cards.length}개 문항${q.stale ? ' · <span class="tag warn">자료가 바뀌어 오래됨</span>' : ''}` : '<b>문항 분석</b> 아직 없습니다')}</div>
+    <div class="unv">공시는 모델이 쓴 글이 아니라, 코드가 OpenDART 응답을 그대로 옮긴 글입니다. 작성자와 리뷰어가 DART를 직접 검색하지는 않고, 시작할 때 가져온 이 글을 작성자의 입력(참고 자료)으로 읽습니다. 위에서 <b>✗</b>인 항목(직원·재무·사업 내용)은 아직 가져오지 않습니다.</div>`;
+  const dart = c.state === 'done' ? `<details class="sub" data-sec="an-dart"${op('an-dart')}><summary>공시 원문 <span class="muted">${fmt(c.text.length)}자 · 작성자가 읽는 그대로</span></summary><pre class="an-pre">${esc(c.text)}</pre></details>` : '';
+  const brief = items.length ? `<details class="sub" data-sec="an-brief"${op('an-brief')}><summary>웹 브리프 <span class="muted">${items.length}개 · 인용은 출처 원문에 있는 문장입니다</span></summary>
+    ${items.map(i => `<div class="an-item"><span class="tag">${esc(i.use)}</span> <b>${esc(i.point)}</b>
+      <div class="muted"><q>${esc(i.quote)}</q> — ${safeUrl(i.url) ? `<a href="${esc(i.url)}" target="_blank" rel="noopener" style="color:var(--accent)">${esc(i.source)}</a>` : esc(i.source)}</div>
+      <div>${esc(i.fit)}</div></div>`).join('')}</details>` : '';
+  const plan = cards.length ? `<details class="sub" data-sec="an-plan"${op('an-plan')}><summary>문항 분석 <span class="muted">${cards.length}개 · 문항마다 무엇을 묻는지, 어떻게 쓸지</span></summary>
+    ${cards.map(k => `<div class="an-item an-card"><b>${esc(k.title)}</b> <span class="tag">${esc(k.kind)}</span><div>${esc(k.intent)}</div>
+      ${(k.plan || []).length ? `<ol>${k.plan.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
+      ${(k.company || []).length ? `<div class="muted">회사 이야기를 이렇게 녹입니다</div><ul>${k.company.map(x => `<li>${esc(x.how)}</li>`).join('')}</ul>` : ''}
+      ${(k.lookup || []).length ? `<div class="muted">더 알아볼 것 (자동 검색은 아직 하지 않습니다)</div><ul>${k.lookup.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`).join('')}</details>` : '';
+  return sum + dart + brief + plan;
+}
+async function loadReport() {
+  const pid = view && view.project.id; if (!pid || !$('#rp-body')) return;
+  try { const r = await call('GET', `/api/projects/${pid}/report`); if (view && view.project.id === pid && $('#rp-body')) { report = r; $('#rp-body').innerHTML = reportHtml(r); } }
+  catch (e) { if ($('#rp-body')) $('#rp-body').textContent = e.message; }
+}
+function reportHtml(r) {
+  const TAG = {final: ['승인됨', 'ok'], draft: ['승인 전 초안', 'warn'], none: ['작성 안 됨', '']};
+  return `<div class="muted" style="margin:8px 0">승인 ${r.approved}/${r.total} · 지금까지 $${r.cost_usd.toFixed(4)}</div>
+    ${r.questions.map(q => `<div class="dl"><div class="dl-head"><b>${q.n}. ${esc(q.title)}</b><span class="tag ${TAG[q.source][1]}">${TAG[q.source][0]}</span>
+      ${q.chars != null ? `<span class="tag ${q.within_limit === false ? 'warn' : ''}">${q.chars}자${q.max_chars ? ' / ' + q.max_chars : ''}${q.count_mode === 'without_spaces' ? ' · 공백 제외' : ''}${q.within_limit === false ? ' ⚠ 초과' : ''}</span>` : ''}
+      <span class="sp"></span>${q.text ? `<button class="ghost sm" data-act="rp-copy" data-n="${q.n}">복사</button>` : ''}</div>
+      <div class="ftext">${q.text ? esc(q.text) : '<span class="muted">(아직 없음)</span>'}</div></div>`).join('')}
+    ${r.consistency ? `<div class="unv"><b>문항 간 점검</b>${r.consistency.stale ? ' — ⚠ 답변이 바뀌어 오래된 결과입니다' : ''}
+      ${r.consistency.issues.length ? r.consistency.issues.map(i => `<div style="margin-top:6px">• <b>${i.kind === 'overlap' ? '같은 경험 중복' : '서로 어긋남'}</b>: ${esc(i.note)}
+        ${i.quotes.map(q => `<div class="muted" style="margin-left:12px">문항 ${q.n}: “${esc(q.text)}”</div>`).join('')}</div>`).join('') : '<div class="muted">겹치거나 어긋나는 곳을 찾지 못했습니다</div>'}
+      <div class="muted" style="margin-top:6px">모델이 찾았고 코드는 인용한 구절이 각 답변에 실제로 있는지만 확인했습니다. 정말 같은 이야기인지·어긋나는지는 직접 읽고 판단하세요.</div></div>` : ''}
+    <p style="margin:8px 0 0"><button class="sm" data-act="rp-copy-all">전체 복사 (마크다운)</button> <span id="rp-msg" class="muted" style="font-size:12px"></span></p>
+    <textarea id="rp-md" style="display:none;min-height:160px;margin-top:6px" readonly></textarea>`;
+}
+async function copyText(text, msg) {  // the clipboard may be refused (a popup, an insecure address): then show the text selected, to copy by hand
+  try { await navigator.clipboard.writeText(text); $('#rp-msg').textContent = msg + ' 복사했습니다'; }
+  catch (e) { const t = $('#rp-md'); t.style.display = 'block'; t.value = text; t.select(); $('#rp-msg').textContent = '자동 복사가 막혀 아래에 선택해 두었습니다. Ctrl+C로 복사하세요'; }
+}
+function libSelectHtml(o, labels, attachedIds) {
+  return `<h3 style="margin-top:14px">내 라이브러리에서 고르기 <span class="muted" style="text-transform:none">(검수 완료된 자료만)</span>
+      <button class="ghost sm" data-act="open-library" style="float:right;text-transform:none">자료실 열기 — 올리기 · 붙여넣기 · 확인</button></h3>
+    <div class="row"><div><label>붙일 때의 역할</label><select id="lib-role">${o.resource_roles.map(r => `<option value="${esc(r)}" ${r === o.default_library_role ? 'selected' : ''}>${esc(labels[r])}</option>`).join('')}</select></div></div>
+    ${libRes.length ? libRes.map(r => `<div class="res"><input type="checkbox" data-act="toggle" data-id="${esc(r.id)}" ${attachedIds.has(r.id) ? 'checked' : ''} ${r.review_status !== 'verified' ? 'disabled' : ''}>
+      <span class="nm">${esc(r.name)} ${r.review_status !== 'verified' ? '<span class="tag warn">검수 전 — 자료실에서 확인 필요</span>' : ''}</span>
+      <span class="muted">${esc(r.source_type)} · ${fmt(r.chars)}자</span></div>`).join('') : '<div class="muted">자료실이 비어 있습니다. 위의 <b>자료실</b>에서 이력서·경험 정리를 올리거나 붙여넣으세요.</div>'}`;
+}
+async function refreshLibSelect() {  // after the popup closes: only the picker is redrawn, so nothing typed in the forms is lost
+  libRes = await call('GET', '/api/library/resources');
+  const box = $('#libsel'); if (!box || !view) return;
+  const o = office(), attached = new Set(view.resources.map(r => r.id));
+  box.innerHTML = libSelectHtml(o, o.role_labels, attached);
+}
+function renderDeliverable(d, i, o) {
+  const kind = o.deliverable_kinds[d.kind];
+  return `<div class="dl" data-id="${esc(d.id)}"><div class="dl-head"><b>${i + 1}.</b><span class="tag">${esc(kind ? kind.label : d.kind)}</span><span class="sp"></span>
+      <button class="ghost sm" data-act="d-up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="ghost sm" data-act="d-down" ${i === view.deliverables.length - 1 ? 'disabled' : ''}>↓</button>
+      <button class="ghost sm" data-act="d-del">삭제</button></div>
+    <label>원문</label><textarea data-f="title">${esc(d.title)}</textarea>
+    <div class="row">${(kind ? kind.spec_fields : []).filter(f => f.type !== 'textarea').map(f => `<div>${fieldHtml(f, d.spec[f.name], 'd' + d.id)}</div>`).join('')}</div>
+    ${(kind ? kind.spec_fields : []).filter(f => f.type === 'textarea').map(f => fieldHtml(f, d.spec[f.name], 'd' + d.id)).join('')}
+    <p style="margin:8px 0 0"><button class="sm" data-act="d-save">저장</button> <button class="sm ok" data-act="d-draft">초안 작성 시작</button></p>
+    <div class="runs" data-did="${esc(d.id)}">${runsHtml(d)}</div></div>`;
+}
+const RUN_STATUS = {running: '작성 중', awaiting_approval: '승인 대기', approved: '승인됨', rejected: '반려됨', failed: '실패'};
+const STOP = {passed: '기준 통과', max_rounds: '라운드 상한', stopped:'사람이 멈춤',budget_exceeded: '예산 도달', step: '라운드 완료'};
+const BLOCK = {facts: '근거에 없는 수치·용어', length: '글자 수 초과'};
+function runsHtml(d) {  // the approved final, then the runs (newest first): what happened and why a high score did not pass
+  const rs = (view.runs && view.runs[d.id]) || [], m = d.final_meta || {};
+  const fin = d.final_content ? `<div class="final"><b>승인된 최종본</b> <span class="tag ok">${m.chars ?? '?'}자${m.max_chars ? ' / 제한 ' + m.max_chars + '자' : ''}${m.count_mode === 'without_spaces' ? ' · 공백 제외' : ''}${m.within_limit === false ? ' · ⚠ 제한 초과' : ''}</span><div class="ftext">${esc(d.final_content)}</div></div>` : '';
+  const rows = rs.map(r => `<div class="res"><span class="nm">${RUN_STATUS[r.status] || r.status}${r.stop_reason ? ' · ' + (STOP[r.stop_reason] || r.stop_reason) : ''}${r.score != null ? ` · ${r.score}점` : ''}${r.blocked_by.length ? ' · ⚠ ' + r.blocked_by.map(b => BLOCK[b] || b).join(', ') : ''}${r.failure ? ' · ' + esc(r.failure.label) : r.error ? ' · 오류' : ''}</span>
+    <span class="muted">${r.rounds}라운드 · $${r.cost_usd.toFixed(4)}</span><a href="/v2/history#${esc(r.run_id)}" target="_blank" style="color:var(--accent)">Ops</a></div>${r.failure ? `<div class="muted" style="font-size:12px;margin:-2px 0 8px"><b>${esc(r.failure.why)}</b> ${esc(r.failure.do)}<br>오류 기록 · ${esc(r.failure.detail)}</div>` : ''}`).join('');
+  const wait = rs.some(r => r.status === 'awaiting_approval') ? '<div class="muted" style="font-size:12px">승인·수정 요청·반려는 <a href="/v2/decisions" target="_blank" style="color:var(--accent)">결정</a>이나 이력에서 합니다. 승인하면 위의 최종본이 됩니다.</div>' : '';
+  return fin + rows + wait;
+}
+function refreshRuns() { document.querySelectorAll('.runs[data-did]').forEach(el => { const d = view.deliverables.find(x => x.id === el.dataset.did); if (d) el.innerHTML = runsHtml(d); }); }
+let wasRunning = false;
+setInterval(async () => {  // while something is being written or waits for a decision, keep the status current (without redrawing the forms)
+  const running = () => view && view.pipeline && view.pipeline.state === 'running';
+  if (!view || !(running() || wasRunning || Object.values(view.runs || {}).flat().some(r => r.status === 'running' || r.status === 'awaiting_approval'))) return;
+  try {
+    view = await call('GET', '/api/projects/' + view.project.id);
+    if (wasRunning && !running()) { wasRunning = false; await refreshAux(); render(); await loadList(); say('전체 시작이 끝났습니다'); return; }  // what it made (table, answers, report) shows up
+    wasRunning = running();
+    refreshRuns(); if (wasRunning) { loadPipeline(); loadAnalysis(); }
+  } catch (e) { /* the next tick tries again */ }
+}, 2500);
+function renderOwn(labels) {  // what belongs to this project alone: including text that still waits for a human check
+  const mine = ownRes;
+  if (!mine.length) return '';
+  const attached = new Set(view.resources.map(r => r.id));
+  return `<h3 style="margin-top:14px">이 프로젝트 전용 자료 관리</h3>` + mine.map(r => `<div class="res"><span class="nm"><b>${esc(r.name)}</b>
+      ${r.review_status !== 'verified' ? '<span class="tag warn">검수 전</span>' : attached.has(r.id) ? '<span class="tag ok">사용 중</span>' : '<span class="tag">안 쓰는 중</span>'}</span>
+      <span class="muted">${esc(r.source_type)} · ${fmt(r.chars)}자${r.source_type === 'research' ? ' · 웹 검색' : r.source_type === 'custom' ? ' · 추가 에이전트' : r.converted_by !== 'text' ? ' · LLM 변환' : ''}</span>
+      <button class="ghost sm" data-act="review" data-id="${esc(r.id)}">내용 확인</button><button class="ghost sm" data-act="own-del" data-id="${esc(r.id)}">삭제</button></div>
+      ${reviewing && reviewing.id === r.id ? `<div class="unv">${r.review_status !== 'verified' ? (r.source_type === 'research'
+          ? '<b>⚠ 검수 전</b> — 웹 검색으로 만든 조사 글입니다. 문장 뒤의 [번호]는 맨 아래 출처 목록의 페이지입니다. <b>번호가 없는 문장은 근거가 없는 것</b>이니 주소를 열어 사실인지 확인하고, 틀린 곳은 고친 뒤 <b>검수 완료</b>를 누르면 프로젝트 자료가 됩니다.'
+          : r.source_type === 'custom'
+          ? '<b>⚠ 검수 전</b> — 추가한 에이전트가 만든 글입니다. 이 에이전트에는 인용 확인·지어낸 수치 가드가 없으니 <b>한 줄씩 직접 읽고</b> 틀린 곳을 고친 뒤 <b>검수 완료</b>를 누르면 프로젝트 자료(고른 역할)가 되어 비로소 다른 에이전트가 읽습니다.'
+          : '<b>⚠ 검수 전</b> — 원본 파일과 대조해 틀린 곳을 고친 뒤 <b>검수 완료</b>를 누르면 프로젝트 자료가 됩니다.') : '내용을 고칠 수 있습니다.'}
+        <textarea id="rv-text" style="min-height:200px;margin-top:6px">${esc(reviewing.text)}</textarea>
+        <p style="margin:6px 0 0"><button class="sm ghost" data-act="rv-save" data-id="${esc(r.id)}">고친 내용 저장</button>
+        ${r.review_status !== 'verified' ? `<button class="sm ok" data-act="rv-verify" data-id="${esc(r.id)}">검수 완료</button>` : ''}</p></div>` : ''}`).join('');
+}
+
+/* ---------- actions ---------- */
+const readB64 = f => new Promise((ok, no) => { const rd = new FileReader(); rd.onload = () => ok(String(rd.result).split(',')[1]); rd.onerror = () => no(rd.error); rd.readAsDataURL(f); });
+const PAGE_WHY = {empty: '글자 없음', garbled: '글자 깨짐', image: '이미지'};
+function renderPending() {
+  const el = $('#pending'); if (!el) return;
+  el.innerHTML = pending.map((p, i) => {
+    const bad = Object.entries(p.info.pages).filter(([s, ns]) => s !== 'ok' && ns.length).map(([s, ns]) => `${ns.join(', ')}쪽(${PAGE_WHY[s]})`).join(' · ');
+    return `<div class="pend"><b>${esc(p.file.name)}</b> — ${p.info.kind === 'image' ? '이미지는 글자 층이 없어' : esc(bad) + '은(는) 글자를 읽을 수 없어'} 모델로 변환해야 합니다.
+      <div class="muted">변환할 쪽만 보내며 비용은 최대 약 $${p.info.max_usd} (모델 ${esc(p.info.model)}). 결과는 <b>검수 전</b>으로 저장되고, 직접 확인해야 이 프로젝트의 자료가 됩니다.</div>
+      <button class="sm" data-act="p-llm" data-i="${i}">LLM으로 변환</button>${p.info.can_skip ? `<button class="ghost sm" data-act="p-skip" data-i="${i}">글자 있는 쪽만 저장</button>` : ''}<button class="ghost sm" data-act="p-cancel" data-i="${i}">취소</button></div>`;
+  }).join('');
+}
+async function sendOwn(file, role, onBad) {
+  const r = await call('POST', `/api/projects/${view.project.id}/resources/upload`, {filename: file.name, data: await readB64(file), role, on_bad_pages: onBad});
+  if (r.needs_conversion) { pending.push({file, role, info: r}); return `${file.name}: 변환 여부를 정해 주세요`; }
+  return `✔ ${file.name} → ${fmt(r.chars)}자${r.attached ? ' (프로젝트 자료로 추가됨)' : ' — 검수 전: 아래 "전용 자료 관리"에서 확인 후 검수 완료'}${r.warnings.length ? ' ⚠ ' + r.warnings.join('; ') : ''}`;
+}
+async function uploadFiles(files) {
+  const role = $('#own-role').value, msgs = [];
+  for (const f of files) { try { msgs.push(await sendOwn(f, role, 'ask')); } catch (e) { msgs.push(`✘ ${f.name}: ${e.message}`); } }
+  await finishUpload(msgs);
+}
+async function finishUpload(msgs) {
+  openSec.add('ownadd');
+  view = await call('GET', '/api/projects/' + view.project.id); await refreshAux(); render(); await loadList();
+  if ($('#own-msg')) $('#own-msg').innerHTML = msgs.map(esc).join('<br>');
+}
+$('#detail').addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]'); if (!b && e.target.closest('#drop')) return $('#file').click(); if (!b) return;
+  const act = b.dataset.act, id = b.dataset.id, card = b.closest('.dl'), pid = view && view.project.id;
+  try {
+    if (act === 'toggle') return;  // handled on change
+    if (act === 'save-brief') return apply(call('PUT', '/api/projects/' + pid, {brief: readFields($('#brief')), notes: $('#brief [data-notes]').value}));
+    if (act === 'del-project') {
+      if (!confirm(`"${view.project.title}" 프로젝트를 삭제할까요?\n문항, 자료 연결, 이 프로젝트 전용 자료가 함께 지워집니다. (내 라이브러리 자료와 실행 기록은 그대로)`)) return;
+      await call('DELETE', '/api/projects/' + pid); view = null; await loadList(); return render();
+    }
+    if (act === 'open-library') return openLibrary();
+    if (act === 'open-prompts') return openLibrary('/prompts', '프롬프트 작가');
+    if (act === 'open-agents') return openLibrary('/agents#' + pid, '에이전트');
+    if (act === 'refine') {  // the box's own text is the rough instruction; the proposal replaces it in the box (saved only with 설정 저장)
+      const f = b.dataset.g, box = $(`#settings [data-f=${f}]`), msg = $(`[data-refine-msg=${f}]`), st = view.settings, real = st.mode === 'hchat';
+      if (!box.value.trim()) { msg.textContent = '먼저 대충이라도 적어 주세요'; return; }
+      msg.textContent = '다듬는 중…';
+      const r = await call('POST', '/api/library/prompts/generate', {role: 'guidance', instruction: box.value, mode: st.mode, model: st.model_promptmaker, confirm_real: real});
+      box.value = r.body; msg.textContent = `다듬었습니다 · $${r.cost_usd.toFixed(4)} — 읽어 보고 고친 뒤 '설정 저장'을 눌러야 적용됩니다`;
+      return;
+    }
+    if (act === 'go-pick') { location.href = '/v2/pick?project=' + encodeURIComponent(pid); return; }
+    if (act === 'pl-start') {
+      const real = plan.mode === 'hchat';
+      await call('POST', `/api/projects/${pid}/pipeline/start`, {steps: chosenSteps, confirm_real: real});
+      view = await call('GET', '/api/projects/' + pid); wasRunning = true; say('전체 시작: 진행 중입니다 (이 화면을 닫아도 계속됩니다)'); return loadPipeline();
+    }
+    if (act === 'pl-stop') { await call('POST', `/api/projects/${pid}/pipeline/stop`); say('중지를 요청했습니다 (진행 중인 호출 하나가 끝나면 멈춥니다)'); return; }
+    if (act === 'report') return loadReport();
+    if (act === 'analysis') return loadAnalysis();
+    if (act === 'rp-copy') { const q = report.questions.find(x => x.n === +b.dataset.n); return copyText(q.text, `${q.n}번 답변을`); }
+    if (act === 'rp-copy-all') return copyText(report.markdown, '전체를');
+    if (act === 'research') {
+      const st = view.settings;
+      say('회사를 조사하는 중입니다… (수십 초)');
+      const r = await call('POST', `/api/projects/${pid}/research`, {confirm_real: st.mode === 'hchat'});
+      view = await call('GET', '/api/projects/' + pid); await refreshAux();
+      reviewing = {id: r.resource_id, text: (await call('GET', '/api/library/resources/' + r.resource_id)).text};  // open it for reading right away
+      render(); await loadList();
+      say(`조사 완료: 검색 ${r.searches}회 · 출처 ${r.sources}개(인용된 것 ${r.cited_sources}개) · $${r.cost_usd.toFixed(4)}${r.warnings.length ? ' ⚠ ' + r.warnings.join(' / ') : ''} — 아래 "전용 자료 관리"에서 읽고 검수하세요`);
+      return;
+    }
+    if (act === 'match') {
+      const st = view.settings;
+      say('매칭표를 만드는 중입니다… (수 초~수십 초)');
+      const r = await call('POST', `/api/projects/${pid}/matching`, {confirm_real: st.mode === 'hchat'});
+      await apply(call('GET', '/api/projects/' + pid));
+      say(`분석 완료: 요구사항 ${r.requirements}개 중 근거 없음 ${r.gaps}개 · $${r.cost_usd.toFixed(4)}${r.warnings.length ? ' ⚠ ' + r.warnings.join(' / ') : ''}`);
+      return;
+    }
+    if (act === 'save-answers') {
+      const answers = {}; document.querySelectorAll('#matching textarea[data-req]').forEach(t => { answers[t.dataset.req] = t.value; });
+      return apply(call('PUT', `/api/projects/${pid}/matching/answers`, {answers}));
+    }
+    if (act === 'save-settings') {  // the result is shown next to the button: a saved page looks the same as an unsaved one otherwise
+      const msg = $('#st-msg'); msg.className = 'muted'; msg.textContent = '저장 중…';
+      try {
+        view = await call('PUT', '/api/projects/' + pid, {settings: readFields($('#settings'))}); say(''); await refreshAux(); render(); await loadList();
+        const ok = $('#st-msg'); ok.className = 'okmsg'; ok.textContent = '✓ 저장했습니다';  // render() made a new element
+      } catch (err) { msg.className = 'err'; msg.textContent = '저장하지 못했습니다: ' + err.message; }
+      return;
+    }
+    if (act === 'd-draft') {
+      const st = view.settings;
+      const r = await call('POST', `/api/projects/${pid}/deliverables/${card.dataset.id}/draft`, {confirm_real: st.mode === 'hchat'});
+      say(`작성을 시작했습니다 (${r.mode === 'hchat' ? '실제' : '가짜'} LLM, 예산 $${r.budget_usd})`);
+      view = await call('GET', '/api/projects/' + pid); return refreshRuns();
+    }
+    if (act === 'jd-go') {  // pictures first: a model reads them INTO the form; nothing is stored until the person saves what is in the form
+      const t = $('#jd-text'), note = html => { box.jd.note = html; const n = $('#jd-note'); if (n) n.innerHTML = html; };
+      b.disabled = true;
+      try {
+        if (box.jd.staged.length) {
+          note('AI가 이미지를 읽는 중입니다… (수 초~수십 초)');
+          const images = await Promise.all(box.jd.staged.map(async x => ({filename: x.f.name, data: await readB64(x.f)})));
+          const r = await call('POST', `/api/projects/${pid}/jd/read`, {images, mode: 'hchat', confirm_real: true});
+          box.jd.draft = [t.value.trim(), r.text].filter(Boolean).join('\n\n'); clearTray('jd');
+          view = await call('GET', '/api/projects/' + pid); render();
+          note(`✓ 이미지를 읽어 채웠습니다${r.role ? ` · 직무 '${esc(r.role)}'` : ''} · $${r.cost_usd.toFixed(4)}. 읽은 글자를 확인하고 고친 뒤 [저장]을 누르세요.` + (r.warnings.length ? '<br>⚠ ' + r.warnings.map(esc).join('<br>⚠ ') : ''));
+        } else {
+          const r = await call('PUT', `/api/projects/${pid}/jd`, {text: t.value}); box.jd.draft = null; view = r; await refreshAux(); render(); await loadList();
+          note(r.jd.text ? '✓ 저장했습니다.' : '✓ 직무 요건을 비웠습니다.');
+        }
+      } catch (err) { note(`<span class="err">⚠ ${esc(err.message)}</span>`); say(err.message, true); }
+      finally { b.disabled = false; }
+      return;
+    }
+    if (act === 'post-share') {  // what is SAVED is shared (not what is typed and not yet saved): say so instead of sharing an old text silently
+      const msg = t => { shareMsg = t; const n = $('#share-msg'); if (n) n.innerHTML = t; };
+      const saved = (await call('GET', `/api/projects/${pid}/jd`)).text || '';
+      if (!saved.trim()) return msg('<span class="err">공유할 공고가 없습니다. 먼저 공고를 [저장]하세요.</span>');
+      if ($('#jd-text').value.trim() !== saved.trim()) return msg('<span class="err">입력칸에 저장하지 않은 수정이 있습니다. 먼저 [저장]하면 그 글이 공유됩니다.</span>');
+      const r = await call('POST', `/api/projects/${pid}/jd/share`);
+      msg(`✓ 공유했습니다: ${esc(r.name)}`); await loadPostings(); return;
+    }
+    if (act === 'qset-share') {
+      const msg = t => { qShareMsg = t; const n = $('#qset-msg'); if (n) n.innerHTML = t; };
+      if (!view.deliverables.length) return msg('<span class="err">공유할 문항이 없습니다. 먼저 문항을 넣으세요.</span>');
+      try { const r = await call('POST', `/api/projects/${pid}/questions/share`); msg(`✓ 공유했습니다: ${esc(r.name)}`); await loadQsets(); }
+      catch (err) { msg(`<span class="err">⚠ ${esc(err.message)}</span>`); }
+      return;
+    }
+    if (act === 'qset-use') {
+      try {
+        const r = await call('POST', `/api/projects/${pid}/questions/load`, {set_id: b.dataset.id}), g = r.loaded;
+        view = r; await refreshAux(); render(); await loadList();
+        qShareMsg = g.added ? `✓ 문항 ${g.added}개를 가져왔습니다${g.skipped ? ` (같은 문항 ${g.skipped}개는 이미 있어 건너뜀)` : ''}. 글자 수 제한과 유형은 각 문항에서 고칠 수 있습니다.` : `이미 있는 문항입니다 (${g.skipped}개 모두 건너뜀)`;
+        const n = $('#qset-msg'); if (n) n.innerHTML = qShareMsg;
+      } catch (err) { const n = $('#qset-msg'); if (n) n.innerHTML = `<span class="err">⚠ ${esc(err.message)}</span>`; }
+      return;
+    }
+    if (act === 'qset-del') {
+      if (!confirm('이 공유 문항 묶음을 지울까요? 이미 가져간 프로젝트의 문항에는 영향이 없습니다.')) return;
+      await call('DELETE', `/api/question-sets/${b.dataset.id}`); await loadQsets(); return;
+    }
+    if (act === 'post-use') {
+      const r = await call('GET', `/api/postings/${b.dataset.id}`), t = $('#jd-text');
+      if (t.value.trim() && t.value.trim() !== r.text.trim() && !confirm('입력칸의 공고를 이 공고로 바꿉니다 (저장하기 전에는 아무것도 바뀌지 않습니다). 바꿀까요?')) return;
+      box.jd.draft = r.text; t.value = r.text;
+      const n = $('#jd-note'); if (n) { box.jd.note = `✓ 공유한 공고 “${esc(r.name)}”를 불러왔습니다. 읽어 보고 고친 뒤 [저장]을 누르세요.`; n.innerHTML = box.jd.note; }
+      return;
+    }
+    if (act === 'post-del') {
+      if (!confirm('이 공유 공고를 지울까요? 이 공고를 이미 저장한 프로젝트에는 영향이 없습니다.')) return;
+      await call('DELETE', `/api/postings/${b.dataset.id}`); await loadPostings(); return;
+    }
+    if (act === 'ingest') {  // the posting box keeps the job requirements; the questions box makes the questions (server: /ingest)
+      const k = 'q', text = $('#q-text').value.trim(); if (!text && !box[k].staged.length) return say('붙여넣거나 이미지를 넣어 주세요', true);
+      const note = html => { box[k].note = html; const n = $(`#${k}-note`); if (n) n.innerHTML = html; };
+      b.disabled = true; note(box[k].staged.length ? 'AI가 이미지를 읽는 중입니다… (수 초~수십 초)' : '넣는 중…');  // a model only for pictures
+      try {
+        const images = await Promise.all(box[k].staged.map(async x => ({filename: x.f.name, data: await readB64(x.f)})));
+        const r = await call('POST', `/api/projects/${pid}/ingest`, {text, images, mode: 'hchat', confirm_real: true}), g = r.ingested;
+        clearTray(k); view = r; await ensureReal(); await refreshAux(); box[k].draft = ''; render(); await loadList();
+        note(`✓ 자소서 문항 ${g.questions}개를 넣었습니다. 글자 수 제한과 유형은 각 문항에서 고칠 수 있습니다.`
+          + (g.warnings.length ? '<br>⚠ ' + g.warnings.map(esc).join('<br>⚠ ') : ''));
+        if (g.cost_usd) say(`$${g.cost_usd.toFixed(4)} 사용`);
+      } catch (err) { note(`<span class="err">⚠ ${esc(err.message)}</span>`); say(err.message, true); }
+      finally { b.disabled = false; }
+      return;
+    }
+    if (act === 'detach') return apply(call('DELETE', `/api/projects/${pid}/resources/${id}`));
+    if (act === 'paste') { openSec.add('ownadd'); return apply(call('POST', `/api/projects/${pid}/resources/paste`, {name: $('#own-name').value, text: $('#own-text').value, role: $('#own-role').value})); }
+    if (act === 'd-save') { const f = readFields(card), title = f.title; delete f.title; return apply(call('PUT', '/api/deliverables/' + card.dataset.id, {title, spec: f})); }
+    if (act === 'd-del') { if (confirm('이 항목을 삭제할까요?')) return apply(call('DELETE', '/api/deliverables/' + card.dataset.id)); return; }
+    if (act === 'd-up' || act === 'd-down') {
+      const ids = view.deliverables.map(d => d.id), i = ids.indexOf(card.dataset.id), j = i + (act === 'd-up' ? -1 : 1);
+      [ids[i], ids[j]] = [ids[j], ids[i]]; return apply(call('POST', `/api/projects/${pid}/deliverables/order`, {ids}));
+    }
+    if (act === 'p-cancel') { pending.splice(+b.dataset.i, 1); return renderPending(); }
+    if (act === 'p-llm' || act === 'p-skip') {
+      const [p] = pending.splice(+b.dataset.i, 1); renderPending();
+      $('#own-msg').textContent = act === 'p-llm' ? `${p.file.name}: LLM으로 변환하는 중… (몇 초~수십 초)` : '';
+      let msg; try { msg = await sendOwn(p.file, p.role, act === 'p-llm' ? 'llm' : 'skip'); } catch (err) { msg = `✘ ${p.file.name}: ${err.message}`; }
+      return finishUpload([msg]);
+    }
+    if (act === 'review') { reviewing = reviewing && reviewing.id === id ? null : {id, text: (await call('GET', '/api/library/resources/' + id)).text}; return render(); }
+    if (act === 'rv-save' || act === 'rv-verify') {
+      await call('PUT', '/api/library/resources/' + id, act === 'rv-verify' ? {text: $('#rv-text').value, verified: true} : {text: $('#rv-text').value});
+      reviewing = null; return apply(call('GET', '/api/projects/' + pid));
+    }
+    if (act === 'own-del') {
+      if (!confirm('이 전용 자료를 삭제할까요?')) return;
+      await call('DELETE', `/api/projects/${pid}/resources/${id}`); await call('DELETE', '/api/library/resources/' + id);
+      return apply(call('GET', '/api/projects/' + pid));
+    }
+  } catch (err) { say(err.message, true); }
+});
+$('#detail').addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.sec) { d.open ? openSec.add(d.dataset.sec) : openSec.delete(d.dataset.sec); } }, true);
+$('#detail').addEventListener('change', e => {
+  const b = e.target.closest('[data-act=toggle]'); if (b) {
+    const pid = view.project.id, id = b.dataset.id;
+    apply(b.checked ? call('POST', `/api/projects/${pid}/resources`, {resource_id: id, role: $('#lib-role').value}) : call('DELETE', `/api/projects/${pid}/resources/${id}`));
+    return;
+  }
+  if (e.target.dataset.step !== undefined) { chosenSteps = [...document.querySelectorAll('#pl-body [data-step]')].filter(x => x.checked).map(x => x.dataset.step); loadPipeline(); return; }
+  if (e.target.id === 'file') { uploadFiles([...e.target.files]); e.target.value = ''; }
+});
+['dragenter', 'dragover'].forEach(ev => $('#detail').addEventListener(ev, e => { const d = e.target.closest('#drop'); if (d) { e.preventDefault(); d.classList.add('over'); } }));
+['dragleave', 'drop'].forEach(ev => $('#detail').addEventListener(ev, e => { const d = e.target.closest('#drop'); if (d) { e.preventDefault(); d.classList.remove('over'); } }));
+$('#detail').addEventListener('drop', e => { if (e.target.closest('#drop')) uploadFiles([...e.dataTransfer.files]); });
+
+/* ---------- the 자료실 popup: my resources, managed in /resources ---------- */
+const libOpen = () => !$('#rs-modal').hidden;
+let popupUrl = '';
+function openLibrary(url = '/v2/resources', title = '자료실 — 내 리소스') { popupUrl = url; $('#rs-title').textContent = title; $('#rs-frame').src = url; $('#rs-modal').hidden = false; }
+async function closeLibrary() {
+  if (!libOpen()) return;
+  $('#rs-modal').hidden = true; $('#rs-frame').src = 'about:blank';
+  try {
+    await refreshLibSelect(); await refreshPromptSelects();  // what was made in the popup is there to pick
+    if (view && popupUrl.startsWith('/agents')) { view = await call('GET', '/api/projects/' + view.project.id); await refreshAux(); render(); }  // only the agents popup changes the steps (the other popups must not redraw the forms: nothing typed may be lost)
+  } catch (e) { say(e.message, true); }
+}
+$('#open-lib').onclick = openLibrary;
+$('#rs-close').onclick = closeLibrary;
+$('#rs-modal').addEventListener('mousedown', e => { if (e.target.id === 'rs-modal') closeLibrary(); });
+addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (libOpen()) return closeLibrary();  // the 자료실 popup closes first
+  // shown in a popup of the Office: keyboard focus lives in this frame, so forward Esc to the page around it
+  if (window.parent !== window && !e.target.closest('textarea,input,select')) parent.postMessage({aiops: 'close'}, location.origin);
+});
+addEventListener('message', e => { if (e.origin === location.origin && e.data && e.data.aiops === 'close') closeLibrary(); });
+
+/* ---------- start ---------- */
+(async () => {
+  offices = await call('GET', '/api/offices');
+  $('#n-office').innerHTML = Object.values(offices).map(o => `<option value="${esc(o.key)}">${esc(o.label)}</option>`).join('');
+  if (Object.keys(offices).length < 2) $('#n-office-row').hidden = true;  // 오피스가 하나뿐이면 고를 것이 없다
+  renderNew(); await loadList();
+  if (location.hash.length > 1) openProject(decodeURIComponent(location.hash.slice(1))).catch(() => {});
+})().catch(e => say(e.message, true));
+addEventListener('hashchange', () => { if (location.hash.length > 1) openProject(decodeURIComponent(location.hash.slice(1))).catch(e => say(e.message, true)); });  // a link to #<project> works on an open page too
+</script>
+</body>
+</html>

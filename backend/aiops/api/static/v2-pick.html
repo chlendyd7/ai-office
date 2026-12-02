@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>에이전트 고르기</title>
+<link rel="icon" href="data:,">
+<script>if(window.parent!==window)document.documentElement.classList.add("embedded")</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="/v2/base.css">
+<link rel="stylesheet" href="/v2/forms.css">
+<style>
+.main.pg{display:block;overflow:auto}
+.pgbar{display:flex;align-items:center;gap:12px;padding:20px 28px 4px;flex-wrap:wrap}
+.pgbar h1{margin:0;font-family:var(--serif);font-size:22px;font-weight:500;letter-spacing:-.02em}
+.pgbar .sp{flex:1} .pgbar a{color:var(--ink-3);font-size:13px} .pgbar a:hover{color:var(--ink)}
+.steps{display:flex;gap:6px;align-items:center;padding:0 28px 14px;font-size:12px;color:var(--ink-3)}
+.steps b{color:var(--ink);font-weight:600} .steps .on{color:var(--accent-ink,var(--accent));font-weight:600}
+.pgbody{padding:0 28px 90px;max-width:860px;display:grid;gap:14px}
+@media (max-width:700px){.pgbar,.steps,.pgbody{padding-left:16px;padding-right:16px}}
+.opts{display:grid;gap:8px;margin-top:8px}
+.opt{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface);cursor:pointer}
+.opt.sel{border-color:var(--accent);background:var(--accent-bg)}
+.opt input{width:auto;margin-top:3px;accent-color:var(--accent)}
+.opt b{font-size:14px} .opt small{display:block;color:var(--ink-3);font-size:12px;line-height:1.55;margin-top:2px}
+.pill{display:inline-block;font-size:11px;padding:1px 8px;border-radius:999px;background:var(--bg);border:1px solid var(--line);color:var(--ink-2);margin-left:6px;font-weight:500}
+.pill.acc{background:var(--accent-bg);border-color:#E8C9BD}
+.mk{margin-top:8px;font-size:12px;color:var(--ink-3)} .mk a{color:var(--accent)}
+.lp{display:grid;gap:6px;margin-top:8px}
+.lr{display:flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:7px 10px;background:var(--surface);font-size:13px}
+.lr .n{width:20px;color:var(--ink-3);text-align:right} .lr .nm{flex:1;min-width:0} .lr.fixed{background:var(--bg)}
+.lr button{padding:2px 8px;font-size:12px}
+.flow{margin-top:10px;font-size:12px;color:var(--ink-2);line-height:1.8}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.chip{font-size:12px;padding:2px 9px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--ink-2)}
+.chip.run{background:#E9F1EA;border-color:#C9DECB;color:#2F6B3A}
+.bar{position:sticky;bottom:0;background:linear-gradient(transparent,var(--bg) 24%);padding:18px 0 4px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.bar .big{padding:10px 22px;font-size:15px}
+.lim{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:10px}
+.lim label{font-size:13px;font-weight:600;color:var(--ink-2)} .lim input{margin-top:4px;font-weight:400} .lim small{display:block;font-weight:400;color:var(--ink-3);font-size:11.5px;line-height:1.5;margin-top:3px}
+.rd{border-radius:10px;padding:8px 12px;font-size:13px;margin-top:8px} .rd.bad{background:var(--bad-bg);border:1px solid #E9C5BE}
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="rail" id="rail" aria-label="주 메뉴" data-on="/v2/projects"></nav>
+  <script src="/v2/nav.js"></script>
+
+  <section class="main pg">
+    <div class="pgbar"><h1>에이전트 고르기</h1><span id="ptitle" class="muted"></span><span class="sp"></span><a id="back" href="/v2/projects">‹ 프로젝트로 돌아가기</a></div>
+    <div class="steps"><span>① 공고 · 경력 · 문항 입력</span> › <span class="on">② 에이전트 고르기</span> › <span>③ 진행 — 현황에서 봅니다</span></div>
+    <div id="toast" class="toast" role="status"></div>
+    <div class="pgbody" id="body"><div class="muted">불러오는 중…</div></div>
+  </section>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+async function call(method, path, body) {
+  const r = await fetch(path, {method, headers: {'content-type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail || r.status));
+  return j;
+}
+const pid = new URLSearchParams(location.search).get('project') || '';
+let pj = null, reg = null, plan = null, pick = {writer: '', reviewer: '', loop: ['write', 'review']}, limits = {}, starting = false, toastTimer = 0;
+const toast = (t, bad) => { const el = $('#toast'); el.textContent = t || ''; el.className = 'toast' + (bad ? ' err' : ''); clearTimeout(toastTimer); if (t) toastTimer = setTimeout(() => { el.textContent = ''; }, 5000); };
+const cut = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+
+const variants = role => reg.agents.filter(a => a.kind === 'custom' && a.role === role);
+const critics = () => [
+  ...reg.agents.filter(a => a.kind === 'custom' && a.role === 'critic').map(a => ({token: 'agent:' + a.key, label: a.label, note: '추가한 점검 에이전트'})),
+  ...((pj.settings.loop_agents || []).map(a => ({token: 'agent:' + a.id, label: a.label, note: '이 프로젝트의 루프 에이전트'})))];
+const writerName = () => pick.writer ? (variants('writer').find(a => a.key === pick.writer) || {label: '(없는 작성자)'}).label : '기본 작성자';
+const reviewerName = () => pick.reviewer ? (variants('reviewer').find(a => a.key === pick.reviewer) || {label: '(없는 리뷰어)'}).label : '기본 리뷰어';
+const tokenLabel = t => t === 'write' ? `작성 — ${writerName()}` : t === 'review' ? `리뷰 — ${reviewerName()}` : (critics().find(c => c.token === t) || {label: t}).label;
+
+function optionsHtml(role, key, base) {
+  const list = variants(role), none = !list.length;
+  const row = (val, name, note, tag) => `<label class="opt${pick[role] === val ? ' sel' : ''}"><input type="radio" name="${role}" value="${esc(val)}" ${pick[role] === val ? 'checked' : ''}>
+    <span><b>${esc(name)}</b>${tag ? `<span class="pill acc">${esc(tag)}</span>` : ''}<small>${esc(note)}</small></span></label>`;
+  return `<div class="opts">${row('', role === 'writer' ? '기본 작성자' : '기본 리뷰어', base, '기본')}
+    ${list.map(a => row(a.key, a.label, cut(a.guidance, 110), a.model)).join('')}</div>
+    <div class="mk">${none ? `아직 추가한 ${role === 'writer' ? '작성자' : '리뷰어'}가 없습니다. 색깔별로 만들어 두면 여기서 고릅니다. ` : ''}<a href="/v2/tools#new-${role}">+ ${role === 'writer' ? '작성자' : '리뷰어'} 만들기</a>${none ? '' : ' · 지침과 모델은 도구 화면에서 고칩니다'}</div>`;
+}
+function loopHtml() {
+  const L = pick.loop, avail = critics().filter(c => !L.includes(c.token));
+  const rows = L.map((t, i) => {
+    const fixed = t === 'write' || t === 'review';
+    const canUp = i > 0 && !(t === 'review' && L[i - 1] === 'write'), canDown = i < L.length - 1 && !(t === 'write' && L[i + 1] === 'review');
+    return `<div class="lr${fixed ? ' fixed' : ''}"><span class="n">${i + 1}</span><span class="nm">${esc(tokenLabel(t))}${fixed ? '' : '<span class="pill">점검</span>'}</span>
+      <button class="ghost" data-up="${i}" type="button" ${canUp ? '' : 'disabled'} aria-label="위로">↑</button><button class="ghost" data-down="${i}" type="button" ${canDown ? '' : 'disabled'} aria-label="아래로">↓</button>
+      ${fixed ? '<span class="muted" style="font-size:12px;width:44px;text-align:right">고정</span>' : `<button class="ghost" data-rm="${i}" type="button">빼기</button>`}</div>`;
+  }).join('');
+  const flow = L.map(tokenLabel).concat(['채점', '판정', '사람의 결정']).join(' → ');
+  return `<div class="lp">${rows}</div>
+    <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${avail.length ? `<select id="add-critic" style="width:auto;max-width:300px">${avail.map(c => `<option value="${esc(c.token)}">${esc(c.label)} · ${esc(c.note)}</option>`).join('')}</select><button class="ghost sm" data-add type="button">점검 에이전트 넣기</button>` : '<span class="muted" style="font-size:12px">넣을 수 있는 점검 에이전트가 없습니다.</span>'}
+      <a class="mk" style="margin:0" href="/v2/tools#new-critic">+ 점검 에이전트 만들기</a></div>
+    <div class="flow"><b>한 라운드</b> ${esc(flow)}<br><span class="muted">작성 다음에 리뷰가 옵니다 (점검 에이전트는 그 사이나 뒤에 둘 수 있습니다). 통과 점수 · 라운드 상한 · 예산 · 사람의 결정은 언제나 적용됩니다.</span></div>`;
+}
+const LIMITS = [
+  ['max_rounds', '라운드 상한', '한 문항을 고쳐 쓰는 최대 횟수. 통과 점수에 못 미쳐도 여기서 멈추고 사람의 결정을 기다립니다.', 1, 30, 1],
+  ['pass_score', '통과 점수', '이 점수 이상이면 멈춥니다 (0~10).', 0, 10, 0.5],
+  ['budget_usd', '문항 하나 예산 (USD)', '한 문항의 작성·리뷰·점검 호출을 다 합친 한도. 넘을 것 같으면 그 호출 전에 멈춥니다.', 0.05, 5, 0.05],
+  ['evidence_chars', '작성자가 읽는 내 자료 (글자)', '한 번에 작성자에게 보여 주는 내 자료 분량. 자료가 이보다 길면 문항과 가까운 부분만 보입니다.', 1000, 30000, 500]];
+function limitsHtml() {
+  const st = pj.settings;
+  return `<div class="muted" style="font-size:12px">시작하면 이 프로젝트의 설정으로 저장되어, 다음 실행에도 그대로 쓰입니다. 바꾸지 않으면 건드리지 않습니다.</div>
+    <div class="lim">${LIMITS.map(([k, name, hint, min, max, step]) => `<label>${name}<input type="number" data-lim="${k}" min="${min}" max="${max}" step="${step}" value="${esc(limits[k] ?? st[k])}"><small>${hint}</small></label>`).join('')}</div>`;
+}
+function startHtml() {
+  const bl = pj.readiness.blocking, todo = plan.steps.filter(x => x.enabled && x.will === 'run');
+  const chips = plan.steps.map(x => `<span class="chip${x.enabled && x.will === 'run' ? ' run' : ''}">${esc(x.label)} · ${x.enabled ? ({run: '실행', skip: '건너뜀', off: '꺼짐'}[x.will] || x.will) : '꺼짐'}</span>`).join('');
+  const live = plan.mode === 'hchat';
+  return `<div class="chips">${chips}</div>
+    <div class="muted" style="font-size:12px;margin-top:8px">${live ? `실제 게이트웨이 · 최악 합계 약 $${plan.total_est_usd}` : '가짜 LLM (무료)'} · 프로젝트 예산 $${plan.budget_usd} · 지금까지 $${plan.spent_usd}. 단계 켜기/끄기는 프로젝트 화면의 “자동 진행”에서 바꿉니다.</div>
+    ${bl.length ? `<div class="rd bad"><b>시작하려면 먼저</b><ul style="margin:4px 0 0 18px;padding:0">${bl.map(m => `<li>${esc(m)}</li>`).join('')}</ul></div>` : ''}
+    ${plan.active ? '<div class="rd bad">이 프로젝트의 전체 시작이 이미 진행 중입니다.</div>' : ''}
+    <div class="bar"><button class="ok big" data-start type="button" ${starting || bl.length || plan.active || !todo.length ? 'disabled' : ''}>${starting ? '시작하는 중…' : '이 구성으로 시작'}</button>
+      ${plan.active ? '<a href="/v2" style="color:var(--accent)">현황에서 보기 →</a>' : '<span class="muted" style="font-size:12px">시작하면 현황으로 넘어가 진행을 봅니다.</span>'}</div>`;
+}
+function render() {
+  const st = pj.settings;
+  $('#body').innerHTML = `
+    <div class="card"><h3>작성자 — 글을 쓰는 에이전트</h3>
+      <div class="muted" style="font-size:12px">고른 작성자의 지침대로 말투·구성·강조점이 달라집니다. 근거 자료의 사실만 쓰는 규칙과 수치 검사는 어떤 작성자든 그대로입니다.</div>
+      ${optionsHtml('writer', 'writer', `근거 자료의 사실만으로 쓰는 기본 작성자 · 모델 ${st.model_writer}`)}</div>
+    <div class="card"><h3>리뷰어 — 글을 심사하는 에이전트</h3>
+      <div class="muted" style="font-size:12px">고른 리뷰어는 지침이 말하는 곳을 더 엄하게 봅니다. 평가 기준과 통과 점수, 코드가 하는 검사는 바뀌지 않습니다.</div>
+      ${optionsHtml('reviewer', 'reviewer', `평가 기준(루브릭)으로 점수를 매기는 기본 리뷰어 · 모델 ${st.model_reviewer}`)}</div>
+    <div class="card"><h3>루프 구성 — 한 라운드가 하는 일의 순서</h3>${loopHtml()}</div>
+    <div class="card"><h3>한도 — 어디서 멈출지</h3>${limitsHtml()}</div>
+    <div class="card"><h3>시작</h3>${startHtml()}</div>`;
+}
+async function load() {
+  if (!pid) { location.replace('/v2/projects'); return; }
+  try {
+    [pj, reg, plan] = await Promise.all([call('GET', `/api/projects/${pid}`), call('GET', '/api/agent-registry'), call('GET', `/api/projects/${pid}/pipeline`)]);
+  } catch (e) { $('#body').innerHTML = `<div class="rd bad">불러오지 못했습니다: ${esc(e.message)}</div>`; return; }
+  $('#ptitle').textContent = pj.project.title;
+  $('#back').href = '/v2/projects';
+  const s = pj.settings || {};
+  limits = {};
+  pick = {writer: s.writer_agent || '', reviewer: s.reviewer_agent || '', loop: Array.isArray(s.loop) && s.loop.length ? [...s.loop] : ['write', 'review']};
+  if (pick.writer && !variants('writer').some(a => a.key === pick.writer)) pick.writer = '';
+  if (pick.reviewer && !variants('reviewer').some(a => a.key === pick.reviewer)) pick.reviewer = '';
+  render();
+}
+async function start() {
+  if (starting) return;
+  const real = plan.mode === 'hchat';
+  if (real && !confirm(`실제 게이트웨이를 호출합니다 (최악 약 $${plan.total_est_usd}, 프로젝트 예산 $${plan.budget_usd}).\n작성자: ${writerName()} · 리뷰어: ${reviewerName()}\n시작할까요?`)) return;
+  const changed = {};
+  for (const [k, name, , min, max] of LIMITS) {
+    if (limits[k] === undefined || limits[k] === '' || Number(limits[k]) === Number(pj.settings[k])) continue;
+    const v = Number(limits[k]);
+    if (!Number.isFinite(v) || v < min || v > max) { toast(`${name}은(는) ${min}~${max} 사이여야 합니다`, true); return; }
+    changed[k] = v;
+  }
+  starting = true; render();
+  try {
+    await call('PUT', `/api/projects/${pid}`, {settings: {writer_agent: pick.writer, reviewer_agent: pick.reviewer, loop: pick.loop, ...changed}});  // what was chosen is the project's, and the run copies it when it starts
+    const r = await call('POST', `/api/projects/${pid}/pipeline/start`, {confirm_real: real});
+    for (let i = 0; i < 20; i++) {  // the board lists the run a moment after it starts: wait for it, so the page it opens is not empty
+      const rows = await call('GET', '/api/v2/loops').catch(() => []);
+      if (rows.some(x => x.run_id === r.run_id)) break;
+      await new Promise(ok => setTimeout(ok, 250));
+    }
+    location.href = '/v2#' + encodeURIComponent(r.run_id);
+  } catch (e) { starting = false; toast(e.message, true); try { await load(); } catch (_) { render(); } }
+}
+$('#body').addEventListener('input', e => { if (e.target.dataset.lim) limits[e.target.dataset.lim] = e.target.value; });  // typing must not redraw the page
+$('#body').addEventListener('change', e => {
+  if (e.target.name === 'writer' || e.target.name === 'reviewer') { pick[e.target.name] = e.target.value; render(); }
+});
+$('#body').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const L = pick.loop, swap = (i, j) => { [L[i], L[j]] = [L[j], L[i]]; render(); };
+  if (b.dataset.up !== undefined) swap(+b.dataset.up, +b.dataset.up - 1);
+  else if (b.dataset.down !== undefined) swap(+b.dataset.down, +b.dataset.down + 1);
+  else if (b.dataset.rm !== undefined) { L.splice(+b.dataset.rm, 1); render(); }
+  else if (b.hasAttribute('data-add')) { const t = $('#add-critic').value; if (t && !L.includes(t) && L.length < 6) L.push(t); render(); }
+  else if (b.hasAttribute('data-start')) start();
+});
+load();
+</script>
+</body>
+</html>

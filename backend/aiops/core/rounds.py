@@ -5,7 +5,7 @@ from __future__ import annotations
 import difflib
 import re
 
-BLOCKS = {"facts": "근거 없는 수치·용어", "length": "분량 초과"}
+BLOCKS = {"facts": "근거 없는 수치·용어", "length": "분량 초과", "min_score": "리뷰어 최저 점수 미달"}
 
 
 def _sentences(text: str) -> list[str]:

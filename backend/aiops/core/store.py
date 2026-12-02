@@ -65,6 +65,19 @@ class RunStore:
             rows = self.db.conn.execute(f"SELECT run_id FROM events WHERE type = 'run_started' AND json_extract(data, '$.{key}') = ? ORDER BY ts DESC, run_id DESC", (value,))
             return [r[0] for r in rows]
 
+    def usage_since(self, ts: str) -> tuple[int, int, int, float]:
+        """(calls, tokens in, tokens out, cost) of every model call recorded at or after `ts`, across all runs: one query, no run is read."""
+        with self.db.lock:
+            row = self.db.conn.execute(
+                "SELECT COUNT(*), COALESCE(SUM(json_extract(data, '$.tokens_in')), 0), COALESCE(SUM(json_extract(data, '$.tokens_out')), 0), "
+                "COALESCE(SUM(json_extract(data, '$.cost_usd')), 0) FROM events WHERE type = 'llm_call' AND ts >= ?", (ts,)).fetchone()
+        return row[0], row[1], row[2], row[3]
+
+    def runs_with_event(self, type_: str) -> list[str]:
+        """Runs that recorded at least one event of this type (oldest first): a way to find, say, the runs that ever opened a gate without reading them all."""
+        with self.db.lock:
+            return [r[0] for r in self.db.conn.execute("SELECT DISTINCT run_id FROM events WHERE type = ? ORDER BY run_id", (type_,))]
+
     def list_runs(self) -> list[str]:
         with self.db.lock:
             return [r[0] for r in self.db.conn.execute("SELECT DISTINCT run_id FROM events ORDER BY run_id")]

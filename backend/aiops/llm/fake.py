@@ -32,6 +32,9 @@ class FakeLLM:
             return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text), searches=1, queries=[f"{company} 소개"], sources=src,
                              segments=[{"text": f"{company}의 사업 개요 (가짜 조사).", "cites": [src[0]["url"]]}, {"text": "추가로 확인되지 않은 내용도 있다.", "cites": []}],
                              snippets=[{"url": src[0]["url"], "title": src[0]["title"], "text": f"{company}는 데이터 플랫폼 사업을 하는 회사입니다 (가짜 인용)."}])
+        if purpose == "chat":  # a deliberately plain router (free runs exercise the whole call path): a word picks the agent, no understanding
+            text = self._chat(meta)
+            return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text))
         if purpose == "brief":  # picks the first sentence of the first two sources as its "quotations" (so a free run exercises the whole path)
             picks = [{"src": s["id"], "quote": " ".join(s["text"].split())[:30], "point": f"{s['label']}의 사실 (가짜)", "fit": f"{meta.get('role', '')} 직무와 이을 수 있음 (가짜)",
                       "use": "지원동기"} for s in (meta.get("sources") or [])[:2]]
@@ -49,6 +52,15 @@ class FakeLLM:
             text = json.dumps({"summary": "가짜 코치의 점검입니다 (실제 코치가 아닙니다)", "issues": [{"kind": "vague", "quote": q, "why": "가짜 코치: 보는 곳이 넓어 보입니다", "fix": "한 가지로 좁히세요"}] if len(q) >= 2 else [],
                                "improved": g + "\n(가짜 코치) 보는 곳을 한 가지로 좁혀서 쓰세요.", "suggest": {"label": "가짜 제안 이름", "tools": [], "why": "가짜 이유"}}, ensure_ascii=False)
             return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text))
+        if purpose == "coach_talk":  # echoes what it was told; "만들"/"바꿔" in the message makes it propose, "다시 써" makes it propose a mistake (so the lint is exercised)
+            m = " ".join(str(meta.get("message", "")).split())
+            prop = None
+            if "다시 써" in m:
+                prop = {"label": "가짜 제안", "guidance": "글을 다시 써 준다 (가짜 코치의 나쁜 제안)", "tools": [], "why": "가짜"}
+            elif "만들" in m or "바꿔" in m:
+                prop = {"label": "가짜 대화 제안", "guidance": f"(가짜 코치) {m[:40]} 에 대해 글을 읽고 가장 먼저 고칠 점을 말한다.", "tools": ["web_search"] if "검색" in m else [], "why": "가짜 이유"}
+            text = json.dumps({"reply": f"(가짜 코치) '{m[:30]}'라고 하셨네요.", "proposal": prop}, ensure_ascii=False)
+            return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text))
         if purpose == "coach_draft":
             goal = " ".join(str(meta.get("goal", "")).split())
             text = json.dumps({"label": "가짜 코치 초안", "guidance": f"(가짜 코치 초안) {goal[:40]}에 대해 글을 읽고, 가장 먼저 고칠 점을 말한다.", "tools": [], "why": "가짜 이유"}, ensure_ascii=False)
@@ -63,6 +75,15 @@ class FakeLLM:
                      for q in meta.get("questions") or []]
             text = json.dumps({"questions": cards}, ensure_ascii=False)
             return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text))
+        if purpose == "qsort":  # one item per NUMBERED line (the number and a trailing "(...)" are taken off); the type by a word in the line, else the last type
+            types, items = meta.get("types") or [], []
+            for l in meta["text"].splitlines():
+                m = re.match(r"^\s*\d+\s*[.)]\s*(.+?)\s*(?:\((.+?)\))?\s*$", l)  # only numbered lines are questions; the rest of a posting is not
+                if m and m.group(1).strip():
+                    qt = next((t for t in types if t[:2] in m.group(1)), types[-1] if types else "")
+                    items.append({"title": m.group(1), "limit_text": m.group(2) or "", "qtype": qt})
+            out = json.dumps({"items": items}, ensure_ascii=False)
+            return LLMResult(text=out, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(out))
         if purpose == "intake" and meta.get("text"):  # pasted text: "회사: x", "직무: y" and numbered lines "1. 문항 (800자 이내)" are read as they are written
             text = meta["text"]
             line = lambda key: next((l.split(":", 1)[1].strip() for l in text.splitlines() if l.strip().startswith(key + ":")), None)
@@ -104,6 +125,34 @@ class FakeLLM:
         else:
             raise ValueError(f"FakeLLM: unknown purpose {purpose!r}")
         return LLMResult(text=text, tokens_in=_est_tokens(prompt), tokens_out=_est_tokens(text))
+
+    CHAT_SKIP = {"dart", "공시", "웹", "검색", "조사", "써서", "사용해서", "이용해서", "로", "으로", "좀", "한번", "다시"}
+
+    def _chat(self, meta: dict) -> str:
+        """After an agent's result: say so. Otherwise: a custom agent named in the message, a link, 'dart'/'공시', or '검색'/'웹'/'조사' picks the agent
+        (the company is the first word that is not one of those, without its particle); anything else is answered directly."""
+        labels, tools, msg = meta.get("labels") or {}, meta.get("tools") or [], meta.get("message", "")
+        if meta.get("results"):
+            r = meta["results"][-1]
+            return f"(가짜 채팅) {labels.get(r['agent'], r['agent'])} 결과를 받았습니다{'' if r['ok'] else ' (실패)'}: {' '.join(r['text'].split())[:60]}"
+        low = msg.lower()
+        call = None
+        for key, label in labels.items():
+            if key.startswith("agent:") and label.lower() in low:
+                call = {"agent": key, "args": {"text": msg}}
+        if call is None and "agent_design" in tools and "에이전트" in msg and any(k in msg for k in ("만들", "설계")):
+            call = {"agent": "agent_design", "args": {"goal": msg}}
+        url = re.search(r"https?://\S+", msg)
+        if call is None and url and "link_read" in tools:
+            call = {"agent": "link_read", "args": {"url": url.group(0)}}
+        if call is None:
+            words = [re.sub(r"(으로|에|을|를|은|는|의|로)$", "", w) for w in msg.split()]
+            subject = next((w for w in words if w and w.lower() not in self.CHAT_SKIP and not re.match(r"(관해서?|대해서?|대한|찾아|알려|해줘|해 줘)", w)), "")
+            if "dart" in low or "공시" in low:
+                call = {"agent": "dart", "args": {"company": subject}} if "dart" in tools else None
+            elif any(k in msg for k in ("검색", "웹", "조사")):
+                call = {"agent": "web_research", "args": {"company": subject}} if "web_research" in tools else None
+        return json.dumps({"call": call}, ensure_ascii=False) if call else f"(가짜 채팅) 에이전트를 부르지 않고 답합니다: {msg[:40]}"
 
     def _write(self, meta: dict) -> str:
         if meta.get("grounded"):  # a project run: say only what the material says (no invented figures), like an honest writer

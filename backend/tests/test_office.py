@@ -101,7 +101,7 @@ def test_office_api_hides_process_data_and_decides(tmp_path):
         assert time.time() < end
         time.sleep(0.05)
     v = client.get(f"/api/office/runs/{rid}").json()
-    assert set(v) == {"run_id", "workflow", "status", "stop_reason", "error", "job", "question", "result", "score", "rounds",
+    assert set(v) == {"run_id", "workflow", "status", "stop_reason", "error", "failure", "job", "question", "result", "score", "rounds",
                       "decisions", "usage"}
     assert v["score"] == {"total": 9.0, "pass_score": 8.0, "passed": True} and v["result"]
     u = v["usage"]  # usage totals are visible in Office; the full text of prompts/responses is not
@@ -115,5 +115,5 @@ def test_office_api_hides_process_data_and_decides(tmp_path):
     v = client.post(f"/api/office/runs/{rid}/decision", json={"decision": "approve", "actor": "spoofed"}).json()
     assert v["status"] == "approved" and v["decisions"][0]["actor"] == "office"  # actor is fixed server-side
     assert client.post(f"/api/office/runs/{rid}/decision", json={"decision": "approve"}).status_code == 409
-    assert client.get("/office").status_code == 200
+    assert client.get("/v2/decisions").status_code == 200  # the pixel Office screen is gone; the API under it stays
     assert client.get("/api/office/runs/nope/activity").status_code == 404

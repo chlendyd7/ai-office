@@ -27,6 +27,8 @@ CHECKS = [
      "SELECT id, convert_run_id FROM resources WHERE convert_run_id != '' AND convert_run_id NOT IN (SELECT run_id FROM events)"),
     ("deliverable {0} names run {1} as its final's source, which has no record",
      "SELECT id, final_run_id FROM deliverables WHERE final_run_id != '' AND final_run_id NOT IN (SELECT run_id FROM events)"),
+    ("message {1} of chat {0} belongs to a chat that does not exist",
+     "SELECT chat_id, seq FROM chat_messages WHERE chat_id NOT IN (SELECT id FROM chats)"),
 ]
 
 
