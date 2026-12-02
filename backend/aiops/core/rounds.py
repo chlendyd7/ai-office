@@ -36,12 +36,15 @@ def _fix(c: dict) -> dict:
 def history(events: list[dict]) -> list[dict]:
     """One entry per round, in order: {round, draft, chars, score, passed, blocked_by, criteria, fixes, human, change, vs_final}.
     `fixes` is what the round before asked for (lowest-scored criteria first) — the reason this round rewrote;
-    `human` is a person's comment given since; `change` is the diff from the previous draft (None for the first round); `vs_final` the diff from this draft to the last one (None for the last)."""
+    `human` is a person's comment given since; `change` is the diff from the previous draft (None for the first round); `adopted` is the round whose draft was handed over; `vs_final` the diff from this draft to that one (None for it)."""
     rounds: dict[int, dict] = {}
     comment = ""
+    adopted = 0  # the round whose draft the loop handed over last (not always the newest: the best scored one is kept)
     for e in events:
         t = e["type"]
-        if t == "gate_decision" and e["decision"] in ("revise", "continue") and e.get("comment"):
+        if t == "artifact":
+            adopted = e.get("round", 0)
+        elif t == "gate_decision" and e["decision"] in ("revise", "continue") and e.get("comment"):
             comment = e["comment"]
         elif t == "llm_call" and e.get("purpose") == "write":
             r = rounds.setdefault(e["round"], {"round": e["round"]})
@@ -59,6 +62,7 @@ def history(events: list[dict]) -> list[dict]:
         checks = r.get("checks") or {}
         out.append({
             "round": n,
+            "adopted": n == adopted,
             "draft": draft,
             "chars": checks.get("chars", len(draft)),
             "score": r.get("score"),
@@ -72,7 +76,8 @@ def history(events: list[dict]) -> list[dict]:
             "change": diff(prev["draft"], draft) if prev and prev["draft"] else None,
         })
         prev = {"criteria": r.get("criteria", []), "blocked_by": r.get("blocked_by", []), "draft": draft}
-    final = out[-1]["draft"] if out else ""
-    for r in out:  # every earlier draft against the one that was made: what was dropped (del) and what is new (add)
-        r["vs_final"] = diff(r["draft"], final) if r is not out[-1] and r["draft"] and final else None
+    keep = next((r for r in out if r["adopted"]), out[-1] if out else None)  # the draft that was handed over (the newest until the loop has handed one over)
+    final = keep["draft"] if keep else ""
+    for r in out:  # every other draft against it: what was dropped (del) and what is new (add)
+        r["vs_final"] = diff(r["draft"], final) if r is not keep and r["draft"] and final else None
     return out

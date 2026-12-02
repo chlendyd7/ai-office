@@ -32,6 +32,10 @@ class _S(TypedDict):
     extra: str  # notes of loop agents, handed to the next write with the reviewer's feedback
     passed: bool
     stop_reason: str
+    best_round: int  # the best draft this pass has scored so far (0 = none scored yet): what the pass hands over, not simply the newest draft
+    best_draft: str
+    best_total: float
+    best_ok: bool  # no code-measured block (facts / length / minimum score)
 
 
 def _limit(inp: dict) -> int | None:
@@ -268,6 +272,14 @@ def _reviewer_feedback(criteria: list[dict]) -> str:
     return "\n".join(f"- {c['name']} ({c['score']}): {c['feedback']}" for c in criteria)
 
 
+def _latest_draft(events: list[dict], inp: dict) -> str:
+    """The draft a pass starts from: whichever came last, a write or the draft a pass handed over (which may be an earlier round's) — the one a person saw."""
+    last = next((e for e in reversed(events) if e["type"] == "artifact" or (e["type"] == "llm_call" and e["purpose"] == "write")), None)
+    if last is None:
+        return inp.get("draft", "")
+    return last["content"] if last["type"] == "artifact" else last["response"]
+
+
 def _opening_feedback(ctx: PassContext) -> str:
     """What the writer is told at the start of a pass. After a step gate the loop simply goes on, so the writer also gets
     the reviewer's last feedback (a plain human revise starts from the human's comment alone, as before)."""
@@ -314,11 +326,12 @@ class CoverLetter:
             "round": max((e["round"] for e in calls), default=0),  # numbering continues across human revisions
             "in_pass": 0,
             "review_idx": sum(1 for e in calls if e["purpose"] == "review"),
-            "draft": writes[-1]["response"] if writes else inp.get("draft", ""),
+            "draft": _latest_draft(ctx.events, inp),
             "feedback": _opening_feedback(ctx),
             "extra": "",
             "passed": False,
             "stop_reason": "",
+            "best_round": 0, "best_draft": "", "best_total": 0.0, "best_ok": False,
         }
 
         grounded = _grounded(inp)
@@ -380,7 +393,12 @@ class CoverLetter:
                 fb += f"\n- 분량: {_length_note(inp, s['draft']).strip()} 반드시 줄이세요."
             if invented:
                 fb += f"\n- 근거 검사: {describe(found)}"
-            return {"feedback": fb, "passed": passed, "review_idx": s["review_idx"] + 1}
+            out = {"feedback": fb, "passed": passed, "review_idx": s["review_idx"] + 1}
+            # scores wander from round to round (a reviewer is a sample, and the writer follows each complaint), so the pass keeps the best scored draft:
+            # one the code did not block first, then the higher score, then the later round
+            if not s["best_round"] or (not blocked, total, s["round"]) > (s["best_ok"], s["best_total"], s["best_round"]):
+                out.update(best_round=s["round"], best_draft=s["draft"], best_total=total, best_ok=not blocked)
+            return out
 
         def decide(s: _S) -> dict:
             if s["stop_reason"]:  # review was refused by the budget guard
@@ -434,5 +452,8 @@ class CoverLetter:
         g.add_conditional_edges("decide", lambda s: END if s["stop_reason"] else names[0])
         final = g.compile().invoke(init)
 
-        ctx.emit("artifact", name="cover_letter", content=final["draft"], round=final["round"])
+        if final["best_round"]:  # a scored draft is handed over (the newest one may be worse, or was never scored: the budget or a stop came first)
+            ctx.emit("artifact", name="cover_letter", content=final["best_draft"], round=final["best_round"], last_round=final["round"])
+        else:
+            ctx.emit("artifact", name="cover_letter", content=final["draft"], round=final["round"], last_round=final["round"])
         return final["stop_reason"]

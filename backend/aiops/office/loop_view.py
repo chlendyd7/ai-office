@@ -107,6 +107,7 @@ def loop_view(events: list[dict], now: datetime | None = None) -> dict:
     last_decision = last_score_at = -1
     rounds: dict[int, dict] = {}
     stops: list[tuple[int, str]] = []  # (event index, reason)
+    adopted = None  # the round whose draft the loop handed over (the best scored one, not always the newest)
 
     def rd(n: int) -> dict:
         return rounds.setdefault(n, {"n": n, "write_s": 0.0, "review_s": 0.0, "agent_s": 0.0, "score": None, "passed": False, "blocked_by": [],
@@ -152,6 +153,8 @@ def loop_view(events: list[dict], now: datetime | None = None) -> dict:
             rev_open.clear()
         elif t == "loop_stopped":
             stops.append((i, e["reason"]))
+        elif t == "artifact":
+            adopted = e.get("round")
         elif t == "gate_decision" and e["decision"] in ("revise", "continue"):
             last_decision = i
 
@@ -232,6 +235,7 @@ def loop_view(events: list[dict], now: datetime | None = None) -> dict:
         "prompt_refs": (events[0].get("config") or {}).get("prompt_refs") or {},  # which library prompts the run uses (empty: the built-in ones)
         "nodes": nodes,
         "rounds": [rounds[n] for n in sorted(rounds)],
+        "adopted_round": adopted,  # None until the loop has handed a draft over (and for runs from before it kept the best one: then the newest was handed over)
         "error": bool(s["error"]),
         "failure": failure,  # a failed run: what went wrong and what to do (None otherwise); the full timeline stays in Ops
     }

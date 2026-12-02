@@ -118,8 +118,10 @@
 .dec .err{margin-top:8px;font-size:12.5px;color:var(--bad)}
 
 /* 상세 패널(클릭 시에만) */
-.insp{width:380px;flex:none;background:var(--surface);border-left:1px solid var(--line);display:none;flex-direction:column;min-height:0}
+.insp{position:relative;width:380px;min-width:300px;flex:none;background:var(--surface);border-left:1px solid var(--line);display:none;flex-direction:column;min-height:0}
 .insp.on{display:flex}
+.insp-rs{position:absolute;left:-4px;top:0;bottom:0;width:9px;cursor:col-resize;z-index:7;touch-action:none}
+.insp-rs:hover,.insp-rs.drag{background:linear-gradient(90deg,transparent 3px,var(--accent) 3px,var(--accent) 5px,transparent 5px)}
 .insp-h{display:flex;align-items:center;gap:12px;padding:16px 18px;border-bottom:1px solid var(--line)}
 .insp-h svg{width:26px;height:26px;flex:none}
 .insp-h h3{margin:0;font-family:var(--serif);font-size:19px;font-weight:500;letter-spacing:-.02em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -212,6 +214,7 @@
     </div>
 
     <aside class="insp" id="insp" aria-label="상세">
+      <div class="insp-rs" id="insp-rs" role="separator" aria-orientation="vertical" aria-label="상세 창 너비 조절" title="끌어서 너비 조절 · 더블클릭: 처음 크기"></div>
       <div class="insp-h"><span id="i-ico"></span><h3 id="i-title"></h3><button class="x" type="button" id="i-x" aria-label="닫기">✕</button></div>
       <div class="insp-b" id="i-body"></div>
       <div class="insp-f"><a class="btn" id="ops-link" href="/v2/history">Ops에서 전문 보기 ↗</a><div class="note">응답은 위 "응답"에서 펼쳐 보고, 프롬프트 전문은 Ops에서 봅니다</div></div>
@@ -532,6 +535,21 @@ function rawSection(obj){
 const typingDecision=()=>document.activeElement&&document.activeElement.id==="dec-comment";
 const panelHasSelection=()=>{const s=getSelection();return !!s&&!s.isCollapsed&&$("#i-body").contains(s.anchorNode)};
 
+/* 끝난 뒤: 점수가 가장 높았던 글과 마지막 글을 바로 본다 (라운드별 응답을 뒤지지 않아도) */
+function resultsHtml(v){
+  if(v.status==="running"||!resp.loaded) return "";
+  const writes=resp.calls.filter(c=>c.purpose==="write"&&!c.failed&&c.text); if(!writes.length) return "";
+  const scored=v.rounds.filter(r=>r.score!=null), lastW=writes[writes.length-1];
+  let bestR=null; for(const r of scored) if(!bestR||r.score>bestR.score) bestR=r;   // 같은 점수면 먼저 나온 라운드
+  const ad=v.adopted_round!=null?scored.find(r=>r.n===v.adopted_round):null; if(ad) bestR=ad;   // 실제로 넘겨진 글 (코드 검사에 막힌 글보다 막히지 않은 글이 먼저라 최고점과 다를 수 있음)
+  const bestW=bestR?[...writes].reverse().find(c=>c.round===bestR.n):null;
+  const scoreOf=n=>{const r=scored.find(x=>x.n===n); return r?`${sc(r.score)}점`:"채점 전"};
+  const item=(k,title,c,open)=>`<details class="call" data-k="res:${k}"${openCalls.has("res:"+k)||(!callsTouched&&open)?" open":""}><summary><b>${title}</b><span class="m num">라운드 ${c.round} · ${scoreOf(c.round)}${c.cut?" · 앞부분만":""}</span></summary><div class="cb"><div class="txt">${esc(c.text)}</div>${c.cut?'<div class="note-s">너무 길어 앞부분만 보입니다. 전문은 Ops에서 봅니다.</div>':""}</div></details>`;
+  const same=bestW&&bestW.seq===lastW.seq;
+  return `<div class="sec"><div class="sec-l"><span>결과 글</span><span class="note-s" style="margin:0">눌러서 펼침</span></div>`+
+    (same?item("last",ad?"채택된 글 · 마지막 글과 같음":"마지막 글 · 가장 높은 점수와 같음",lastW,true)
+         :(bestW?item("best",ad?"채택된 글 (가장 높은 점수)":"가장 높은 점수의 글",bestW,true):"")+item("last",ad?"마지막 글 (채택되지 않음)":"마지막 글",lastW,true))+`</div>`;
+}
 function loopDetail(){
   const v=cur, scored=v.rounds.filter(r=>r.score!=null), last=scored[scored.length-1], best=scored.length?Math.max(...scored.map(r=>r.score)):null;
   const cls=v.blocked?"bad":{awaiting_approval:"wait",approved:"ok",failed:"bad"}[v.status]||"";
@@ -545,6 +563,7 @@ function loopDetail(){
     ["점수",last?`<span class="num">최근 ${sc(last.score)} · 최고 ${sc(best)} · 통과 ${sc(v.pass_score)}</span>`:`<span class="num">통과 ${sc(v.pass_score)} (채점 전)</span>`],
     ...(v.reviewers&&v.reviewers.length?[["리뷰어",`${v.reviewers.length}명이 동시에 채점 · 점수는 평균${v.min_score?` · 한 명이라도 ${sc(v.min_score)}점 미만이면 통과 못함`:""}`]]:[]),
     ["지출",`<span class="num">${usd(v.usage.cost_usd)} / ${usd(v.usage.budget_usd)}</span>`]],cls)}</div>`;
+  h+=resultsHtml(v);
   h+=projectMaterial(v);
   const u=usage&&usageKey===(v.project_id||"")?usage:null;
   h+=`<div class="sec"><div class="sec-l">토큰 사용량</div>${rowsHtml([
@@ -562,7 +581,7 @@ function loopDetail(){
       const seg=(k,x,sec)=>(x||r.live===sec)?`<span class="${r.live===sec?"lv":k}" style="width:${x?wd(x):"12%"}"></span>`:"";
       const low=[...r.criteria].sort((a,b)=>a.score-b.score).slice(0,2);
       const pts=r.blocked_by.map(b=>`<li class="bad">${esc(b)}</li>`).concat(r.score!=null?low.map(c=>`<li>낮은 항목 · ${esc(c.name)} ${sc(c.score)}</li>`):[]).concat(r.reviewers&&r.reviewers.length?[`<li>리뷰어별 · ${r.reviewers.map(x=>`${esc(x.label)} <span class="num">${sc(x.total)}</span>`).join(" · ")}</li>`]:[]);
-      return `<div class="round${r.live?" cur":""}"><div class="round-h"><b>라운드 ${r.n}</b><span class="t num">${tot.toFixed(0)}초${r.live?" 경과":""}</span><span class="sc num ${pass?"pass":r.live?"live":""}">${r.live?"진행 중":r.score!=null?sc(r.score)+"점":"—"}${chg}</span></div>
+      return `<div class="round${r.live?" cur":""}"><div class="round-h"><b>라운드 ${r.n}${v.adopted_round===r.n?' <span class="chg">채택</span>':""}</b><span class="t num">${tot.toFixed(0)}초${r.live?" 경과":""}</span><span class="sc num ${pass?"pass":r.live?"live":""}">${r.live?"진행 중":r.score!=null?sc(r.score)+"점":"—"}${chg}</span></div>
         <div class="gantt">${seg("a",r.agent_s,"critic")}${seg("w",r.write_s,"write")}${seg("r",r.review_s,"review")}</div><div class="round-m num">토큰 ${r.tokens.toLocaleString()} · ${usd(r.cost_usd)}</div>
         ${pts.length?`<ul class="pts">${pts.join("")}</ul>`:""}</div>`;
     }).join("")+`</div>`;
@@ -739,6 +758,18 @@ $("#zin").addEventListener("click",()=>{userZoom=true;scale=Math.min(2,scale+.1)
 $("#zout").addEventListener("click",()=>{userZoom=true;scale=Math.max(.3,scale-.1);fit()});
 $("#zfit").addEventListener("click",()=>{userZoom=false;fit()});
 window.addEventListener("resize",fit);
+/* 상세 창 너비: 왼쪽 가장자리를 끌어서 조절 (기억해 둠, 더블클릭이면 처음 크기) */
+{ const insp=$("#insp"), rs=$("#insp-rs"), KEY="aiops.inspW";
+  const lim=w=>Math.max(300,Math.min(w,Math.min(900,innerWidth-340)));
+  const put=w=>{insp.style.width=w?lim(w)+"px":""; fit()};
+  try{const w=parseInt(localStorage.getItem(KEY),10); if(w) put(w)}catch(_){}
+  let sx=0,sw=0;
+  rs.addEventListener("pointerdown",e=>{sx=e.clientX; sw=insp.getBoundingClientRect().width; rs.setPointerCapture(e.pointerId); rs.classList.add("drag"); e.preventDefault()});
+  rs.addEventListener("pointermove",e=>{if(rs.classList.contains("drag")) put(sw+(sx-e.clientX))});
+  const end=e=>{if(!rs.classList.contains("drag")) return; rs.classList.remove("drag"); try{localStorage.setItem(KEY,String(Math.round(insp.getBoundingClientRect().width)))}catch(_){}};
+  rs.addEventListener("pointerup",end); rs.addEventListener("pointercancel",end);
+  rs.addEventListener("dblclick",()=>{put(0); try{localStorage.removeItem(KEY)}catch(_){}});
+}
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){closePanel()}});
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")loop()});
 setInterval(loadUsage,15000);

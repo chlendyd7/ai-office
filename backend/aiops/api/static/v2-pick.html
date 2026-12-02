@@ -152,14 +152,18 @@ async function load() {
 async function start() {
   if (starting) return;
   const real = plan.mode === 'hchat';
-  if (real && !confirm(`실제 게이트웨이를 호출합니다 (최악 약 $${plan.total_est_usd}, 프로젝트 예산 $${plan.budget_usd}).\n작성자: ${writerName()} · 리뷰어: ${reviewerName()}\n시작할까요?`)) return;
-  const changed = {};
+  const changed = {};  // checked before anything is asked or started, and the bad field is shown
   for (const [k, name, , min, max] of LIMITS) {
     if (limits[k] === undefined || limits[k] === '' || Number(limits[k]) === Number(pj.settings[k])) continue;
     const v = Number(limits[k]);
-    if (!Number.isFinite(v) || v < min || v > max) { toast(`${name}은(는) ${min}~${max} 사이여야 합니다`, true); return; }
+    if (!Number.isFinite(v) || v < min || v > max) {
+      toast(`${name}은(는) ${min.toLocaleString()}~${max.toLocaleString()} 사이여야 합니다 (입력: ${limits[k]})`, true);
+      const el = document.querySelector(`[data-lim="${k}"]`); if (el) { el.focus(); el.scrollIntoView({block: 'center'}); }
+      return;
+    }
     changed[k] = v;
   }
+  if (real && !confirm(`실제 게이트웨이를 호출합니다 (최악 약 $${plan.total_est_usd}, 프로젝트 예산 $${plan.budget_usd}).\n작성자: ${writerName()} · 리뷰어: ${reviewerName()}\n시작할까요?`)) return;
   starting = true; render();
   try {
     await call('PUT', `/api/projects/${pid}`, {settings: {writer_agent: pick.writer, reviewer_agent: pick.reviewer, loop: pick.loop, ...changed}});  // what was chosen is the project's, and the run copies it when it starts
