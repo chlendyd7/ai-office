@@ -106,9 +106,18 @@ Ops 의 **연속 운영(큐)** 카드: 작업(직무/문항/초안)을 여러 �
 
 Office 헤더에 연속 운영 상태 칩(`▶ 결정 필요! · 대기 2`)과 ⏸ 일시정지/▶ 재개 버튼이 있음.
 
-## 실제 LLM (H Chat) 연결
+## 실제 LLM 연결 (H Chat · Claude 직접 · GPT)
 
-키와 주소는 **환경변수로만** 받음 (레포·run 기록에 저장되지 않음). `backend/.env`(git 제외)에 적어도 됨 → `backend/.env.example` 참고.
+**제공자 선택과 키 입력은 화면에서**: `/v2/tools` 의 "LLM 연결" 카드에서 제공자를 고르고 키를 넣으면 `backend/.env` 에 저장되고 바로 쓰임(재시작 불필요, 값은 화면에 다시 나오지 않음). 모델 이름은 그대로 두면 되고, 제공자가 못 부르는 계열이면 `pricing.json` 의 `tiers` 로 같은 급 모델로 바꿔 부름(예: `claude-haiku-4-5` → `gpt-5-mini`). GPT 쪽 한계(웹 검색 인용 구절 없음 등)와 결정: `docs/design-llm-providers.md`.
+
+| 제공자 | 환경변수 |
+|---|---|
+| `hchat` (기본) | 아래 표 |
+| `anthropic` | `ANTHROPIC_API_KEY` (필수), `ANTHROPIC_BASE_URL` |
+| `openai` | `OPENAI_API_KEY` (필수), `OPENAI_BASE_URL`, `OPENAI_REASONING_EFFORT` |
+| 고른 제공자 | `LLM_PROVIDER` |
+
+키와 주소는 **환경변수로만** 받음 (레포·run 기록에 저장되지 않음). `backend/.env`(git 제외)에 직접 적어도 됨 → `backend/.env.example` 참고. 아래는 H Chat:
 
 | 변수 | 필수 | 설명 |
 |---|---|---|

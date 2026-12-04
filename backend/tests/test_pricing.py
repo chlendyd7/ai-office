@@ -66,4 +66,4 @@ def test_engine_without_a_table_uses_the_default_estimate(tmp_path):
 def test_pricing_endpoint_lists_verified_models(tmp_path):
     r = TestClient(create_app(tmp_path)).get("/api/pricing").json()
     assert {"claude-haiku-4-5", "claude-sonnet-5"} <= set(r["models"])
-    assert r["models"]["claude-haiku-4-5"] == {"in_per_1m": 1.0, "out_per_1m": 5.0}
+    assert {k: r["models"]["claude-haiku-4-5"][k] for k in ("in_per_1m", "out_per_1m")} == {"in_per_1m": 1.0, "out_per_1m": 5.0}  # family/tier ride along (llm/models.py)

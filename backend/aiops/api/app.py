@@ -34,7 +34,8 @@ from ..core.store import RunStore
 from ..core import agentcoach as coach_mod, agents as agents_mod, linkread as linkread_mod, report as report_mod, tools as tools_mod, tools_page as tools_page_mod
 from ..core.rounds import history as round_history
 from ..core.summary import derive_status, summarize
-from ..llm.hchat import HChatClient
+from ..core import llmproviders as llm_providers
+from ..llm.factory import make_llm
 from ..offices import OFFICES
 from ..office.call_view import MATERIAL_TYPES, brief_view, calls_view, material_view, prompt_map
 from ..office.loop_view import loop_differs, loop_view, prep_view
@@ -44,6 +45,7 @@ from ..office.view import activity, office_view
 from ..workflows import REGISTRY
 
 BACKEND = Path(__file__).resolve().parents[2]
+ENV_FILE = BACKEND / ".env"  # where keys typed on a screen are written (git-ignored); tests point this somewhere else
 STATIC = Path(__file__).parent / "static"
 PRICING_FILE = BACKEND / "pricing.json"
 INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline", "promptmaker", "custom", "brief", "analyze", "linkread", "coach", "qsort", "chat"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
@@ -326,6 +328,18 @@ class DatasetRunReq(BaseModel):
 
 class LLMTestReq(BaseModel):
     model: str
+    provider: str = ""  # "" = the active one
+
+
+class LLMProviderReq(BaseModel):
+    provider: str
+
+
+class LLMCredentialsReq(BaseModel):
+    provider: str
+    values: dict[str, str] = Field(default_factory=dict)  # field name -> value ("api_key", "base_url", ...); an empty one is left as it is
+    clear: list[str] = Field(default_factory=list)  # fields to remove
+    activate: bool = True
 
 
 class DecisionReq(BaseModel):
@@ -357,8 +371,9 @@ class ControlReq(BaseModel):
 
 
 def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = None,
-               start_worker: bool = False, worker_interval: float = 0.5, dart_factory=None, link_fetch=None) -> FastAPI:
+               start_worker: bool = False, worker_interval: float = 0.5, dart_factory=None, link_fetch=None, env_file: str | Path | None = None) -> FastAPI:
     """`dart_factory`: () -> dart.Dart. The default reads DART_API_KEY from the environment when asked (tests and browser checks pass a fake one)."""
+    env_file = env_file or ENV_FILE  # read at call time so a test can move it
     eng = engine or Engine(RunStore(data_dir), REGISTRY, prices=load_prices(PRICING_FILE))
     make_dart = dart_factory or (lambda: dart_mod.Dart(os.environ.get("DART_API_KEY", "")))
     fetch_link = link_fetch or linkread_mod.read  # (url) -> what the link holds; tests and browser checks pass a fake one: no network
@@ -790,17 +805,31 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
     # ---- LLM connectivity (values of secrets are never returned) ----
     @app.get("/api/llm/status")
     def llm_status():
-        missing = [n for n in ("H_CHAT_API_KEY", "H_CHAT_BASE_URL") if not os.environ.get(n)]
-        return {"hchat": {"configured": not missing, "missing": missing}}
+        """`hchat` is kept for older screens (H Chat only); `active` and `providers` say the provider real calls go to and what each one has set."""
+        st = llm_providers.status()
+        return {"hchat": {"configured": st["providers"]["hchat"]["configured"], "missing": st["providers"]["hchat"]["missing"]}, **st}
+
+    @app.put("/api/llm/provider")
+    def llm_set_provider(req: LLMProviderReq):
+        clean(llm_providers.set_active, req.provider, env_file=env_file)
+        return llm_providers.status()
+
+    @app.put("/api/llm/credentials")
+    def llm_set_credentials(req: LLMCredentialsReq):
+        """Writes the keys to backend/.env and uses them at once. The values are never sent back."""
+        clean(llm_providers.save, req.provider, req.values, clear=req.clear, env_file=env_file, activate=req.activate)
+        return llm_providers.status()
 
     @app.post("/api/llm/test")
     def llm_test(req: LLMTestReq):
         """One tiny real call (~20 tokens) so you can check key/URL/model before a full run. Not recorded in any run."""
         try:
-            client = HChatClient(LLMConfig(mode="hchat", model=req.model, max_tokens=16, max_retries=0, timeout_s=20))
+            provider = req.provider or llm_providers.active_provider()
+            llm_providers.provider_or_error(provider)
+            client = make_llm(LLMConfig(mode="hchat", provider=provider, model=req.model, max_tokens=300, max_retries=0, timeout_s=20))  # 300: a reasoning model thinks before the one word
             t0 = time.perf_counter()
             res = client.complete(agent="test", purpose="test", prompt="Reply with the single word OK.", meta={})
-            return {"ok": True, "model": res.model, "tokens_in": res.tokens_in, "tokens_out": res.tokens_out,
+            return {"ok": True, "provider": provider, "model": res.model, "tokens_in": res.tokens_in, "tokens_out": res.tokens_out,
                     "latency_ms": int((time.perf_counter() - t0) * 1000), "reply": res.text[:60]}
         except Exception as e:
             return {"ok": False, "error": f"{type(e).__name__}: {e}"}
@@ -2018,7 +2047,8 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
     def chat_agents():
         """The agents a message can call right now (the agent registry's tool permissions apply), and the model a chat starts with."""
         return {"agents": [{"key": a.key, "label": a.label, "about": a.about, "costly": a.costly, "params": {n: {"about": d, "required": r} for n, (d, r) in a.params.items()}}
-                           for a in chat.agents()], "model": CHAT_DEFAULT_MODEL, "models": sorted(eng.prices), "hchat": not [n for n in ("H_CHAT_API_KEY", "H_CHAT_BASE_URL") if not os.environ.get(n)]}
+                           for a in chat.agents()], "model": CHAT_DEFAULT_MODEL, "models": sorted(eng.prices), "hchat": not llm_providers.real_llm_missing(), "provider": llm_providers.active_provider(),
+                "missing": llm_providers.real_llm_missing()}
 
     @app.get("/api/chats")
     def chats_list():
@@ -2054,7 +2084,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         cost. The person's message is kept even when no answer could be made (the answer then says why)."""
         chat_or_404(chat_id)
         if req.mode == "hchat":
-            missing = [n for n in ("H_CHAT_API_KEY", "H_CHAT_BASE_URL") if not os.environ.get(n)]
+            missing = llm_providers.real_llm_missing()
             if missing:
                 raise HTTPException(400, f"실제 LLM 설정이 없습니다 (환경변수 {', '.join(missing)})")
             if not req.confirm_real:

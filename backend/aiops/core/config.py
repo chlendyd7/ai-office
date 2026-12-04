@@ -23,6 +23,15 @@ class LLMConfig(BaseModel):
     # fake only: total score returned per review call, in order (last value repeats)
     scenario: list[float] = Field(default_factory=lambda: [5.0, 7.0, 9.0], min_length=1)
     delay_ms: int = Field(default=0, ge=0)  # fake only: simulated latency per call (to watch a run live)
+    provider: str = ""  # real calls only ("hchat" is "a real call" here): "hchat" | "anthropic" | "openai". "" = the server's choice now, fixed into the run's config when it is made
+
+    @model_validator(mode="after")
+    def _pin_provider(self):
+        if self.mode == "hchat" and not self.provider:
+            from .llmproviders import active_provider
+
+            self.provider = active_provider()
+        return self
 
 
 class LoopAgent(BaseModel):

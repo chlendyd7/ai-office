@@ -18,6 +18,7 @@ import httpx
 
 from ..core.config import LLMConfig
 from .base import LLMResult
+from .models import load_table, resolve
 
 SYSTEM = "You are a helpful assistant."
 
@@ -59,31 +60,68 @@ def _search_facts(blocks: list[dict], usage: dict) -> dict:
             "snippets": snippets}
 
 
-class HChatClient:
-    def __init__(self, cfg: LLMConfig, env=None, transport: httpx.BaseTransport | None = None, sleep=time.sleep):
+class _Http:
+    """Posting with retries (429 / 5xx / network errors only), shared by every provider's client. A subclass sets `_error_cls` and `_auth_hint`."""
+
+    _error_cls: type[RuntimeError] = RuntimeError
+    _auth_hint = ""
+
+    def _post(self, body: dict) -> tuple[dict, int]:
+        last = "unknown error"
+        for attempt in range(self._retries + 1):
+            if attempt:
+                self._sleep(1.0 * 2 ** (attempt - 1))
+            try:
+                r = self._http.post(self._url, headers=self._headers, json=body)
+            except httpx.TransportError as e:  # timeouts, connection errors
+                last = f"{type(e).__name__}: {e}"
+                continue
+            if r.status_code == 429 or r.status_code >= 500:
+                last = f"HTTP {r.status_code}: {r.text[:300]!r}"
+                continue
+            if r.status_code >= 400:
+                hint = self._auth_hint if r.status_code in (401, 403) else ""
+                raise self._error_cls(f"HTTP {r.status_code}: {r.text[:300]!r}{hint}")
+            try:
+                return r.json(), attempt + 1
+            except ValueError:
+                raise self._error_cls(f"non-JSON body (status {r.status_code}): {r.text[:300]!r}")
+        raise self._error_cls(f"gave up after {self._retries + 1} attempts: {last}")
+
+
+class HChatClient(_Http):
+    _error_cls = HChatError
+    _auth_hint = " (set H_CHAT_AUTH_PREFIX to empty? check key/project)"
+    _family = "claude"  # the model family this endpoint calls: a model of another family is swapped for the same tier (llm/models.py)
+
+    def __init__(self, cfg: LLMConfig, env=None, transport: httpx.BaseTransport | None = None, sleep=time.sleep, table: dict | None = None):
         env = os.environ if env is None else env
         missing = [n for n in ("H_CHAT_API_KEY", "H_CHAT_BASE_URL") if not env.get(n)]
         if missing:
             raise ValueError(f"missing environment variable(s): {', '.join(missing)}")
+        url = env["H_CHAT_BASE_URL"].rstrip("/")
+        # accept either the gateway base (".../api/v3", as SDKs use) or the full messages endpoint
+        url = url if url.endswith("/messages") else url + "/claude/messages"
+        headers = {"Content-Type": "application/json", "Authorization": f"{env.get('H_CHAT_AUTH_PREFIX', 'Bearer ')}{env['H_CHAT_API_KEY']}"}
+        if env.get("H_CHAT_PROJECT_ID"):
+            headers["X-Project-Id"] = env["H_CHAT_PROJECT_ID"]
+        self._setup(cfg, url, headers, transport, sleep, table)
+
+    def _setup(self, cfg: LLMConfig, url: str, headers: dict, transport, sleep, table: dict | None) -> None:
         if not cfg.model or cfg.model.startswith("fake"):
-            raise ValueError("llm.model must be set to a real model id for mode 'hchat'")
+            raise ValueError("llm.model must be set to a real model id for a real provider")
         self.model = cfg.model
         self._models = cfg.models
         self._max_tokens = cfg.max_tokens
         self._retries = cfg.max_retries
         self._sleep = sleep
-        url = env["H_CHAT_BASE_URL"].rstrip("/")
-        # accept either the gateway base (".../api/v3", as SDKs use) or the full messages endpoint
-        self._url = url if url.endswith("/messages") else url + "/claude/messages"
-        self._headers = {"Content-Type": "application/json",
-                         "Authorization": f"{env.get('H_CHAT_AUTH_PREFIX', 'Bearer ')}{env['H_CHAT_API_KEY']}"}
-        if env.get("H_CHAT_PROJECT_ID"):
-            self._headers["X-Project-Id"] = env["H_CHAT_PROJECT_ID"]
+        self._table = load_table() if table is None else table
+        self._url, self._headers = url, headers
         self._http = httpx.Client(timeout=cfg.timeout_s, transport=transport)
 
     def complete(self, *, agent: str, purpose: str, prompt: str, meta: dict, attachments: list[dict] | None = None,
                  tools: list[dict] | None = None, tool_choice: dict | None = None) -> LLMResult:
-        model = self._models.get(agent, self.model)
+        model = resolve(self._models.get(agent, self.model), self._family, self._table)
         content = prompt if not attachments else [*(_block(a) for a in attachments), {"type": "text", "text": prompt}]
         body = {
             "model": model,
@@ -102,30 +140,8 @@ class HChatClient:
         text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
         usage = data.get("usage") or {}
         if "input_tokens" not in usage or "output_tokens" not in usage:
-            raise HChatError("response has no usage (input_tokens/output_tokens): cannot meter this call")
+            raise self._error_cls("response has no usage (input_tokens/output_tokens): cannot meter this call")
         if not text:
-            raise HChatError(f"empty text in response (stop_reason={data.get('stop_reason')!r}, usage={usage})")
+            raise self._error_cls(f"empty text in response (stop_reason={data.get('stop_reason')!r}, usage={usage})")
         extra = _search_facts(blocks, usage) if tools else {}
         return LLMResult(text, usage["input_tokens"], usage["output_tokens"], model, attempts, data.get("model"), data.get("stop_reason"), **extra)
-
-    def _post(self, body: dict) -> tuple[dict, int]:
-        last = "unknown error"
-        for attempt in range(self._retries + 1):
-            if attempt:
-                self._sleep(1.0 * 2 ** (attempt - 1))
-            try:
-                r = self._http.post(self._url, headers=self._headers, json=body)
-            except httpx.TransportError as e:  # timeouts, connection errors
-                last = f"{type(e).__name__}: {e}"
-                continue
-            if r.status_code == 429 or r.status_code >= 500:
-                last = f"HTTP {r.status_code}: {r.text[:300]!r}"
-                continue
-            if r.status_code >= 400:
-                hint = " (set H_CHAT_AUTH_PREFIX to empty? check key/project)" if r.status_code in (401, 403) else ""
-                raise HChatError(f"HTTP {r.status_code}: {r.text[:300]!r}{hint}")
-            try:
-                return r.json(), attempt + 1
-            except ValueError:
-                raise HChatError(f"non-JSON body (status {r.status_code}): {r.text[:300]!r}")
-        raise HChatError(f"gave up after {self._retries + 1} attempts: {last}")

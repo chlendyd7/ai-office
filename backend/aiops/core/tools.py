@@ -51,9 +51,19 @@ BY_KEY = {t.key: t for t in TOOLS}
 MCP = {"state": "not_connected", "note": "MCP 서버는 아직 연결되어 있지 않습니다. 연결하면 이 목록에 같은 선언(허용 주소·읽기 전용·예산)으로 들어옵니다."}
 
 
+def key_env_of(tool: Tool) -> str:
+    """The variable that holds the tool's key. A tool declared with the gateway's key uses the key of the provider real calls go to now."""
+    if tool.key_env == "H_CHAT_API_KEY":
+        from .llmproviders import PROVIDERS, active_provider
+
+        return next(f.env for f in PROVIDERS[active_provider()].fields if f.name == "api_key")
+    return tool.key_env
+
+
 def key_is_set(tool: Tool) -> bool | None:
     """Whether the key is set (never the key). None: the tool needs none."""
-    return bool((os.environ.get(tool.key_env) or "").strip()) if tool.key_env else None
+    env = key_env_of(tool)
+    return bool((os.environ.get(env) or "").strip()) if env else None
 
 
 def default_access() -> dict[str, list[str]]:
@@ -147,7 +157,7 @@ def usage_of(store, projects) -> dict[str, dict]:
 def view(settings: dict, store, projects, base: dict[str, list[str]] | None = None) -> dict:
     """The registry as the API shows it: each tool with its state, its consumers and whether they may use it in these settings, and its usage."""
     acc, use = access_of(settings, base), usage_of(store, projects)
-    return {"tools": [{"key": t.key, "label": t.label, "kind": t.kind, "summary": t.summary, "read_only": t.read_only, "hosts": list(t.hosts), "key_env": t.key_env,
+    return {"tools": [{"key": t.key, "label": t.label, "kind": t.kind, "summary": t.summary, "read_only": t.read_only, "hosts": list(t.hosts), "key_env": key_env_of(t),
                        "key_set": key_is_set(t), "cost": t.cost, "configurable": t.configurable, "usage": use[t.key],
                        "consumers": [{"key": c, "label": CONSUMERS[c], "allowed": t.key in acc[c]} for c in t.consumers]} for t in TOOLS],
             "mcp": MCP}

@@ -96,7 +96,7 @@ select{width:100%;background:var(--bg);border:1px solid var(--line);border-radiu
     <div class="card">
       <h3>새 실행 <button class="ghost" id="b-lib" type="button" style="float:right;padding:2px 10px;font-size:12px">📚 라이브러리</button></h3>
       <label>LLM</label>
-      <select id="f-mode"><option value="fake">가짜 (키 불필요, 무료)</option><option value="hchat">H Chat (실제 호출 · 과금)</option></select>
+      <select id="f-mode"><option value="fake">가짜 (키 불필요, 무료)</option><option value="hchat">실제 호출 (선택한 LLM 제공자 · 과금)</option></select>
       <div id="real-box" style="display:none">
         <div class="row">
           <div><label>작성자 모델</label><input id="f-wm" value="claude-sonnet-5"></div>
@@ -465,7 +465,8 @@ async function refreshLLM() {
   $('#w-delay').style.display = $('#w-scn').style.display = real ? 'none' : '';
   if (!real) return;
   const s = (await api('/api/llm/status')).hchat;
-  $('#llm-status').innerHTML = s.configured ? '환경변수 OK' : `<span class="err">환경변수 누락: ${esc(s.missing.join(', '))}</span>`;
+  const st = await api('/api/llm/status'), cur = st.providers[st.active];  // the provider real calls go to now (chosen on the 도구 screen)
+  $('#llm-status').innerHTML = cur.configured ? `${esc(cur.label)} · 키 설정됨` : `<span class="err">${esc(cur.label)} · 설정 누락: ${esc(cur.missing.join(', '))} (도구 화면의 "LLM 연결"에서 입력)</span>`;
   const ms = Object.entries((await api('/api/pricing')).models || {});
   $('#price-note').textContent = ms.length ? '확인된 단가 (USD/100만, 입력/출력): ' + ms.map(([m, p]) => `${m} ${p.in_per_1m}/${p.out_per_1m}`).join(' · ') + ' — 칸을 비우면 이 값이 적용됨' : '';
 }

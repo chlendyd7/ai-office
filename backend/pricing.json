@@ -1,9 +1,15 @@
 {
-  "_note": "USD per 1M tokens. Only models whose price was verified are listed; others fall back to the default estimate and are flagged in the Ops settings card.",
-  "_source": "derived from the gateway usage dashboard (cost / tokens), 2026-11-26; reproduced exactly for claude-sonnet-5 (1272 in / 550 out = $0.008044) and claude-haiku-4-5 (14 in / 4 out = $0.000034)",
+  "_note": "USD per 1M tokens. Only models whose price was verified are listed; others fall back to the default estimate and are flagged in the Ops settings card. `family` and `tier` say which provider can call a model and which model of another family stands in for it (see `tiers`).",
+  "_source": "claude-*: derived from the gateway usage dashboard (cost / tokens), 2026-11-26; reproduced exactly for claude-sonnet-5 (1272 in / 550 out = $0.008044) and claude-haiku-4-5 (14 in / 4 out = $0.000034). gpt-*: copied from OpenAI's public price list on 2026-12-04 (gpt-5-mini from its model page; gpt-5 from a third-party list, May 2026) and NOT yet compared with an OpenAI dashboard: check after the first real call.",
   "models": {
-    "claude-haiku-4-5": { "in_per_1m": 1.0, "out_per_1m": 5.0 },
-    "claude-sonnet-5": { "in_per_1m": 2.0, "out_per_1m": 10.0 },
-    "claude-sonnet-5-5": { "in_per_1m": 2.0, "out_per_1m": 10.0 }
+    "claude-haiku-4-5": { "in_per_1m": 1.0, "out_per_1m": 5.0, "family": "claude", "tier": "small" },
+    "claude-sonnet-5": { "in_per_1m": 2.0, "out_per_1m": 10.0, "family": "claude", "tier": "large" },
+    "claude-sonnet-5-5": { "in_per_1m": 2.0, "out_per_1m": 10.0, "family": "claude", "tier": "large" },
+    "gpt-5-mini": { "in_per_1m": 0.25, "out_per_1m": 2.0, "family": "openai", "tier": "small" },
+    "gpt-5": { "in_per_1m": 1.25, "out_per_1m": 10.0, "family": "openai", "tier": "large" }
+  },
+  "tiers": {
+    "claude": { "small": "claude-haiku-4-5", "large": "claude-sonnet-5" },
+    "openai": { "small": "gpt-5-mini", "large": "gpt-5" }
   }
 }

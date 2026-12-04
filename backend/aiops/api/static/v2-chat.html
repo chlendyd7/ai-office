@@ -230,7 +230,7 @@ function renderDetail() {
 
 function renderMode() {  // the chat always calls a real model: without the gateway settings there is nothing to send to
   $('#send').disabled = busy || !info.hchat;
-  if (!info.hchat) $('#hint').textContent = '실제 LLM 설정(H_CHAT_API_KEY, H_CHAT_BASE_URL)이 없어 보낼 수 없습니다. backend/.env에 넣고 서버를 다시 시작하세요.';
+  if (!info.hchat) $('#hint').textContent = `실제 LLM 설정이 없어 보낼 수 없습니다 (${(info.missing || []).join(', ') || info.provider}). 도구 화면의 "LLM 연결"에서 키를 넣으세요.`;
 }
 
 async function loadList(keep) {
