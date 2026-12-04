@@ -1,0 +1,6 @@
+# Text files are LF in the repository AND in every checkout (Windows git, WSL git, any editor). Without this, a Windows checkout with
+# core.autocrlf=true wrote CRLF, and WSL git then showed every file as modified (72 files, no content change).
+* text=auto eol=lf
+*.pdf binary
+*.png binary
+*.jpg binary
