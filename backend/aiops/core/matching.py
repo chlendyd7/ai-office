@@ -17,10 +17,10 @@ from __future__ import annotations
 
 import hashlib
 
-from .config import Criterion, LLMConfig, RunConfig
+from .config import Criterion, RunConfig
 from .jsonx import extract_json
 from .metered import BudgetExceeded, MeteredLLM
-from .research import guidance_block, single_model_pricing
+from .research import guidance_block, single_model_config
 from .store import RunStore
 from .summary import summarize
 
@@ -141,7 +141,7 @@ def match(*, store: RunStore, llm_factory, prices: dict[str, dict], jd_resources
         raise MatchError("비교할 내 자료가 없습니다 (근거 자료를 붙이세요)")
     prep = prepare(jd, evidence, guidance)
     cfg = RunConfig(workflow="match", rubric=[Criterion(name="-")], budget_usd=budget_usd,
-                    llm=LLMConfig(mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=180, max_retries=1), **single_model_pricing(model, prices))
+                    **single_model_config(prices, mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=180, max_retries=1))
     run_id = store.new_run_id()
     inputs = inputs_of(jd_resources + evidence)  # the whole material, also what was cut
     store.append(run_id, "run_started", run_id=run_id, workflow="match", config=cfg.model_dump(), parent=None, **(link or {}),

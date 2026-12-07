@@ -19,10 +19,10 @@ from __future__ import annotations
 import hashlib
 import re
 
-from .config import Criterion, LLMConfig, RunConfig
+from .config import Criterion, RunConfig
 from .jsonx import extract_json
 from .metered import BudgetExceeded, MeteredLLM
-from .research import ResearchError, guidance_block, research, single_model_pricing
+from .research import ResearchError, guidance_block, research, single_model_config
 from .store import RunStore
 from .summary import summarize
 
@@ -156,7 +156,7 @@ def make(*, store: RunStore, llm_factory, prices: dict[str, dict], company: str,
         raise BriefError("재료가 없습니다 (DART 공시 정보도, 웹 검색에서 얻은 인용도 없습니다)")
     prompt = prepare(company, role, jd, sources, guidance)
     cfg = RunConfig(workflow="brief", rubric=[Criterion(name="-")], budget_usd=budget_usd,
-                    llm=LLMConfig(mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=180, max_retries=1), **single_model_pricing(model, prices))
+                    **single_model_config(prices, mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=180, max_retries=1))
     run_id = store.new_run_id()
     listed = [{"id": s["id"], "label": s["label"], "url": s["url"], "chars": len(s["text"])} for s in sources]
     store.append(run_id, "run_started", run_id=run_id, workflow="brief", config=cfg.model_dump(), parent=None, **(link or {}),

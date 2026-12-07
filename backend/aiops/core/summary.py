@@ -26,6 +26,14 @@ def derive_status(events: list[dict]) -> str:
     return status
 
 
+def result_score(summary: dict) -> dict | None:
+    scores = summary["scores"]
+    adopted = (summary["result"] or {}).get("round")
+    if adopted:
+        return next((s for s in reversed(scores) if s["round"] == adopted), None)
+    return scores[-1] if scores else None
+
+
 def summarize(events: list[dict]) -> dict:
     started = events[0]
     cfg = started["config"]
@@ -44,7 +52,8 @@ def summarize(events: list[dict]) -> dict:
             _add(by_model.setdefault(e["model"], _bucket()), e)
         elif t == "score":
             scores.append({"round": e["round"], "total": e["total"], "passed": e["passed"], "criteria": e["criteria"],
-                           "blocked_by": e.get("blocked_by", []), "checks": e.get("checks")})  # why a high score did not pass: code checks
+                           "blocked_by": e.get("blocked_by", []), "checks": e.get("checks"),
+                           **({"reused_from_round": e["reused_from_round"]} if e.get("reused_from_round") else {})})
         elif t == "loop_stopped":
             stop_reason = e["reason"]
         elif t == "artifact":

@@ -17,7 +17,7 @@ import time
 import httpx
 
 from ..core.config import LLMConfig
-from .base import LLMResult
+from .base import LLMResult, token_details
 from .hchat import SYSTEM, _Http
 from .models import load_table, resolve
 
@@ -133,5 +133,10 @@ class OpenAIClient(_Http):
                     sources.append({"url": n["url"], "title": n.get("title", ""), "page_age": ""})
             searches = sum(1 for i in data.get("output") or [] if i.get("type") == "web_search_call")
             extra = {"searches": searches, "queries": queries, "sources": sources, "segments": _segments(text, notes), "snippets": []}
+        input_details = usage.get("input_tokens_details") or {}
+        output_details = usage.get("output_tokens_details") or {}
+        details = token_details(cache_read_input_tokens=input_details.get("cached_tokens"),
+                                cache_write_input_tokens=input_details.get("cache_write_tokens"),
+                                reasoning_output_tokens=output_details.get("reasoning_tokens"))
         return LLMResult(text, usage["input_tokens"], usage["output_tokens"], model, attempts, data.get("model"),
-                         "max_tokens" if incomplete else "end_turn", **extra)
+                         "max_tokens" if incomplete else "end_turn", usage_details=details or None, **extra)

@@ -32,8 +32,9 @@ def calls_view(events: list[dict]) -> list[dict]:
     carries `received` (what it was told to fix: the last review's feedback and the code's own findings, and the notes of the loop agents
     that spoke since the draft before). A call that failed has `failed` and its error and no text."""
     out: list[dict] = []
-    last_score: dict | None = None  # the newest score so far: what a write is told to fix
+    last_score: dict | None = None  # fallback for older runs without a recorded basis
     scores_by_round = {e["round"]: e for e in events if e["type"] == "score"}  # all of them: a review call is recorded just before its own score
+    plans_by_round = {e["round"]: e for e in events if e["type"] == "revision_plan"}
     notes: list[dict] = []  # loop agents' notes since the last write: what the next write is handed with the reviewer's feedback
     for e in events:
         t = e["type"]
@@ -59,11 +60,16 @@ def calls_view(events: list[dict]) -> list[dict]:
                         item["review"] = {**item["review"], "total": mine["total"], "reviewer": mine["label"], "average": sc["total"], "min_score": sc.get("min_score") or 0,
                                           "criteria": [{"name": c["name"], "weight": c.get("weight"), "score": c["score"], "feedback": c.get("feedback", "")} for c in mine["criteria"]]}
             if e["purpose"] == "write":
-                if last_score is not None or notes:
-                    item["received"] = {"from_round": last_score["round"] if last_score else None,
-                                        "criteria": _review_of(last_score)["criteria"] if last_score else [],
-                                        "blocked_by": _review_of(last_score)["blocked_by"] if last_score else [],
-                                        "agent_notes": list(notes)}
+                plan = plans_by_round.get(e["round"])
+                basis = scores_by_round.get(plan["basis_round"]) if plan else last_score
+                if plan and plan["strategy"] == "rebase":
+                    notes = [note for note in notes if note["round"] == e["round"]]
+                if basis is not None or notes:
+                    review = _review_of(basis) if basis else {}
+                    item["received"] = {"from_round": basis["round"] if basis else None,
+                                        "criteria": review.get("criteria", []), "blocked_by": review.get("blocked_by", []),
+                                        "agent_notes": list(notes),
+                                        **({"priorities": [c["name"] for c in plan["focus"]], "strategy": plan["strategy"]} if plan else {})}
                 notes = []
             out.append(item)
     return out

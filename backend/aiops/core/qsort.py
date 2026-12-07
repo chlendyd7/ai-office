@@ -8,13 +8,13 @@
 """
 from __future__ import annotations
 
-from .config import Criterion, LLMConfig, RunConfig
+from .config import Criterion, RunConfig
 import re
 
 from .intake import DEFAULT_MODEL, MAX_TEXT_CHARS, _norm, check_proposal
 from .jsonx import extract_json
 from .metered import BudgetExceeded, MeteredLLM
-from .research import single_model_pricing
+from .research import single_model_config
 from .store import RunStore
 from .summary import summarize
 
@@ -82,7 +82,7 @@ def sort_questions(*, store: RunStore, llm_factory, prices: dict[str, dict], tex
     fallback = types[-1] if types else ""
     prompt = PROMPT.replace("{types}", ", ".join(types)).replace("{text}", text)
     cfg = RunConfig(workflow="qsort", rubric=[Criterion(name="-")], budget_usd=max_cost_usd,
-                    llm=LLMConfig(mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=120, max_retries=1), **single_model_pricing(model, prices))
+                    **single_model_config(prices, mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=120, max_retries=1))
     run_id = store.new_run_id()
     store.append(run_id, "run_started", run_id=run_id, workflow="qsort", config=cfg.model_dump(), parent=None, input={"text_chars": len(text)})
 

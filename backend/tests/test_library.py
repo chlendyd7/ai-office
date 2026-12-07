@@ -30,8 +30,8 @@ def wait_done(client, rid, status="awaiting_approval"):
         time.sleep(0.05)
 
 
-# ---- the built-in prompts are exactly what the code used before templates existed ----
-def test_default_templates_reproduce_the_original_prompts():
+# ---- the built-in prompts keep the input, fixed safeguards, and scoring contract ----
+def test_default_templates_keep_the_fixed_prompt_parts():
     from aiops.core.config import Criterion
 
     w = _writer_prompt({"job": "J", "question": "Q", "max_chars": 300}, "D", "F")
@@ -40,7 +40,9 @@ def test_default_templates_reproduce_the_original_prompts():
                  "구체화가 필요하지만 근거가 없으면 [수치 입력 필요]처럼 빈칸으로 표시하세요.\n개선된 자기소개서 본문만 출력하세요.")
     assert "[피드백]\n없음 (첫 작성)\n" in _writer_prompt({}, "D", "")
     r = _reviewer_prompt({"job": "J", "question": "Q"}, "D", [Criterion(name="A", weight=2, description="d")])
-    assert r.endswith('[루브릭]\n- A (가중치 2.0): d\n[자기소개서]\nD\n출력 형식: {"criteria":[{"name":"항목명","score":0-10,"feedback":"..."}]}')
+    assert '[루브릭]\n- A (가중치 2.0): d\n[자기소개서]\nD\n[채점 기준점]' in r
+    assert '제공된 자료로 할 수 있는 수정 한 가지' in r
+    assert r.endswith('출력 형식: {"criteria":[{"name":"항목명","score":0-10,"feedback":"..."}]}')
 
 
 def test_a_custom_template_changes_the_prompt_but_the_guards_stay():

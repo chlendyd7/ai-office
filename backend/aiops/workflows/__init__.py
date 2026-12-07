@@ -1,3 +1,3 @@
-from .cover_letter import CoverLetter
+from .cover_letter import CoverLetter, CoverLetterEvaluation
 
-REGISTRY = {w.name: w for w in (CoverLetter(),)}
+REGISTRY = {w.name: w for w in (CoverLetter(), CoverLetterEvaluation())}

@@ -11,10 +11,10 @@ the same question next to the old prompt and compared in Ops.
 """
 from __future__ import annotations
 
-from .config import Criterion, LLMConfig, RunConfig
+from .config import Criterion, RunConfig
 from .jsonx import extract_json
 from .metered import BudgetExceeded, MeteredLLM
-from .research import single_model_pricing
+from .research import single_model_config
 from .store import RunStore
 from .summary import summarize
 from ..workflows.base import check_template, template_vars
@@ -91,7 +91,7 @@ def make(*, store: RunStore, llm_factory, prices: dict[str, dict], role: str, sp
         raise MakerError(f"요청이 너무 깁니다 ({len(instruction)}자, 한도 {MAX_INSTRUCTION}자)")
     request = build_request(role, spec, instruction, base)
     cfg = RunConfig(workflow="promptmaker", rubric=[Criterion(name="-")], budget_usd=budget_usd,
-                    llm=LLMConfig(mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=180, max_retries=1), **single_model_pricing(model, prices))
+                    **single_model_config(prices, mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=180, max_retries=1))
     run_id = store.new_run_id()
     store.append(run_id, "run_started", run_id=run_id, workflow="promptmaker", config=cfg.model_dump(), parent=None, **(link or {}),
                  input={"role": role, "instruction_chars": len(instruction), "refines_existing": bool(base)})

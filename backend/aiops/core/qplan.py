@@ -18,10 +18,10 @@ from __future__ import annotations
 import hashlib
 import json
 
-from .config import Criterion, LLMConfig, RunConfig
+from .config import Criterion, RunConfig
 from .jsonx import extract_json
 from .metered import BudgetExceeded, MeteredLLM
-from .research import single_model_pricing
+from .research import single_model_config
 from .store import RunStore
 from .summary import summarize
 
@@ -158,7 +158,7 @@ def make(*, store: RunStore, llm_factory, prices: dict[str, dict], company: str,
         raise PlanError("문항이 없습니다")
     prompt, ids = prepare(company, role, jd, questions, evidence, brief_items)
     cfg = RunConfig(workflow="analyze", rubric=[Criterion(name="-")], budget_usd=budget_usd,
-                    llm=LLMConfig(mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=240, max_retries=1), **single_model_pricing(model, prices))
+                    **single_model_config(prices, mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=240, max_retries=1))
     run_id = store.new_run_id()
     store.append(run_id, "run_started", run_id=run_id, workflow="analyze", config=cfg.model_dump(), parent=None, **(link or {}),
                  input={"company": company, "role": role, "questions": [{"id": q["id"], "title": q["title"]} for q in questions]})

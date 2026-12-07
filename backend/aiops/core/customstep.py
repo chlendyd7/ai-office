@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import hashlib
 
-from .config import Criterion, LLMConfig, RunConfig
+from .config import Criterion, RunConfig
 from .metered import BudgetExceeded, MeteredLLM
-from .research import single_model_pricing
+from .research import single_model_config
 from .store import RunStore
 from .summary import summarize
 
@@ -73,7 +73,7 @@ def run_agent(*, store: RunStore, llm_factory, prices: dict[str, dict], agent: d
     prompt, warnings = build_prompt(agent["guidance"], inputs)
     model, budget = agent["model"], agent.get("budget_usd", DEFAULT_BUDGET_USD)
     cfg = RunConfig(workflow="custom", rubric=[Criterion(name="-")], budget_usd=budget,
-                    llm=LLMConfig(mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=180, max_retries=1), **single_model_pricing(model, prices))
+                    **single_model_config(prices, mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=180, max_retries=1))
     run_id = store.new_run_id()
     store.append(run_id, "run_started", run_id=run_id, workflow="custom", config=cfg.model_dump(), parent=None, **(link or {}),
                  input={"agent": agent["id"], "label": agent["label"], "inputs": [{"label": i["label"], "chars": len(i["text"])} for i in inputs]})

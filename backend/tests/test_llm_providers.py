@@ -397,6 +397,68 @@ def test_api_status_keeps_the_old_hchat_shape_and_adds_the_providers(api):
     assert s["active"] == "hchat" and s["providers"]["openai"]["missing"] == ["OPENAI_API_KEY"]
 
 
+def test_preview_resolves_the_selected_provider_without_a_key(api):
+    client, _ = api
+    r = client.get("/api/llm/preview", params={"provider": "openai", "model": "claude-haiku-4-5"})
+    assert r.status_code == 200
+    assert r.json()["model"] == "gpt-5-mini"
+    assert r.json()["pricing"] == {"in_per_1k": 0.00025, "out_per_1k": 0.002}
+    assert r.json()["missing"] == ["OPENAI_API_KEY"]
+
+
+@pytest.mark.parametrize("budget, called", [(0.005, ["openai"]), (0.1, ["openai", "anthropic"])])
+def test_mixed_run_uses_its_pinned_routes_and_one_budget(tmp_path, monkeypatch, budget, called):
+    seen = []
+
+    def factory(config):
+        def handle(req):
+            seen.append((config.provider, json.loads(req.content)["model"]))
+            if config.provider == "openai":
+                return oreply("개선된 자기소개서", usage={"input_tokens": 100, "output_tokens": 20,
+                              "input_tokens_details": {"cached_tokens": 40, "cache_write_tokens": 0},
+                              "output_tokens_details": {"reasoning_tokens": 10}})
+            review = json.dumps({"criteria": [{"name": n, "score": 9, "feedback": "ok"} for n in RUBRIC]})
+            return httpx.Response(200, json={"content": [{"type": "text", "text": review}], "usage": {
+                "input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 20, "cache_creation_input_tokens": 30,
+            }})
+
+        cls = {"openai": OpenAIClient, "anthropic": AnthropicClient}[config.provider]
+        return cls(config, env={"OPENAI_API_KEY": "mock", "ANTHROPIC_API_KEY": "mock"}, transport=httpx.MockTransport(handle))
+
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    eng = Engine(RunStore(tmp_path), REGISTRY, llm_factory=factory, prices=load_prices(PRICING_FILE))
+    rid = eng.create("cover_letter", INPUT, {"budget_usd": budget, "llm": {
+        "mode": "hchat", "model": "claude-haiku-4-5", "providers": {"reviewer": "anthropic"},
+    }})
+    monkeypatch.setenv("LLM_PROVIDER", "hchat")
+    eng.run_pass(rid)
+    events = eng.store.read(rid)
+    assert events[0]["config"]["llm"]["model"] == "gpt-5-mini"
+    assert events[0]["config"]["llm"]["models"]["reviewer"] == "claude-haiku-4-5"
+    calls = [e for e in events if e["type"] == "llm_call"]
+    assert [provider for provider, _ in seen] == called
+    assert [(e["provider"], e["model"]) for e in calls] == seen
+    assert [e["cost_usd"] for e in calls] == pytest.approx([0.000065, 0.00025][:len(called)])
+    assert [(e["tokens_in"], e["tokens_out"]) for e in calls] == [(100, 20), (150, 20)][:len(called)]
+    assert [e["usage_details"] for e in calls] == [
+        {"cache_read_input_tokens": 40, "cache_write_input_tokens": 0, "reasoning_output_tokens": 10},
+        {"cache_read_input_tokens": 20, "cache_write_input_tokens": 30},
+    ][:len(called)]
+    assert summarize(events)["totals"]["tokens_in"] == sum(e["tokens_in"] for e in calls)
+
+
+def test_queue_pins_provider_and_model_when_enqueued(api, monkeypatch):
+    client, _ = api
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "mock")
+    queued = client.post("/api/queue", json={"jobs": [{"workflow": "cover_letter", "input": INPUT,
+                          "overrides": {"llm": {"mode": "hchat", "model": "claude-haiku-4-5"}}}]})
+    assert queued.status_code == 200
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+    llm = client.get("/api/queue").json()["jobs"][0]["overrides"]["llm"]
+    assert (llm["provider"], llm["model"]) == ("openai", "gpt-5-mini")
+
+
 def test_api_saving_a_key_writes_the_file_activates_it_and_never_echoes_the_value(api):
     client, env_file = api
     r = client.put("/api/llm/credentials", json={"provider": "openai", "values": {"api_key": SECRET}})

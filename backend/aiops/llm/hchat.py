@@ -17,7 +17,7 @@ import time
 import httpx
 
 from ..core.config import LLMConfig
-from .base import LLMResult
+from .base import LLMResult, token_details
 from .models import load_table, resolve
 
 SYSTEM = "You are a helpful assistant."
@@ -144,4 +144,8 @@ class HChatClient(_Http):
         if not text:
             raise self._error_cls(f"empty text in response (stop_reason={data.get('stop_reason')!r}, usage={usage})")
         extra = _search_facts(blocks, usage) if tools else {}
-        return LLMResult(text, usage["input_tokens"], usage["output_tokens"], model, attempts, data.get("model"), data.get("stop_reason"), **extra)
+        details = token_details(cache_read_input_tokens=usage.get("cache_read_input_tokens"),
+                                cache_write_input_tokens=usage.get("cache_creation_input_tokens"))
+        tokens_in = usage["input_tokens"] + sum(details.values())
+        return LLMResult(text, tokens_in, usage["output_tokens"], model, attempts, data.get("model"), data.get("stop_reason"),
+                         usage_details=details or None, **extra)

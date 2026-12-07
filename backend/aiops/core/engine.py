@@ -9,7 +9,8 @@ import threading
 
 from typing import Callable
 
-from ..llm.factory import make_llm
+from ..llm.factory import make_llm, make_routed_llm
+from ..llm.models import load_table, resolve_for_provider
 from ..workflows.base import BUDGET_EXCEEDED, PASSED, STOPPED, Workflow, PassContext
 from .config import RunConfig, deep_merge
 from .metered import MeteredLLM
@@ -42,7 +43,18 @@ class Engine:
         wf = self.workflows[workflow]  # KeyError: unknown workflow
         base = deep_merge({"pricing_models": self.prices}, wf.default_config())
         cfg = RunConfig.model_validate(deep_merge(base, overrides or {}))
-        self.llm_factory(cfg.llm)
+        if cfg.llm.mode == "hchat":
+            llm = cfg.llm
+            table = load_table()
+            resolved = {agent: resolve_for_provider(llm.model_for(agent), llm.provider_for(agent), table)
+                        for agent in dict.fromkeys([*llm.models, *llm.providers])}
+            model = resolve_for_provider(llm.model, llm.provider, table)
+            explicit_prices = (overrides or {}).get("pricing_models", {})
+            for requested, actual in [(llm.model, model), *((llm.model_for(agent), actual) for agent, actual in resolved.items())]:
+                if requested in explicit_prices and actual not in explicit_prices:
+                    cfg.pricing_models[actual] = cfg.pricing_models[requested]
+            llm.model, llm.models = model, resolved
+        make_routed_llm(cfg.llm, self.llm_factory)
         if hasattr(wf, "check_config"):
             wf.check_config(cfg)  # e.g. prompt templates with unknown or missing variables
         return cfg
@@ -126,17 +138,18 @@ class Engine:
         started = events[0]
         cfg = RunConfig.model_validate(started["config"])
         spent = sum(e["cost_usd"] for e in events if e["type"] == "llm_call")
-        llm = MeteredLLM(self.llm_factory(cfg.llm), self.store, run_id, cfg, spent_usd=spent, stop=stop)
-        ctx = PassContext(
-            cfg=cfg,
-            input=started["input"],
-            events=events,
-            feedback=feedback,
-            llm=llm,
-            emit=lambda t, **d: self.store.append(run_id, t, **d),
-        )
         try:
-            reason = BUDGET_EXCEEDED if llm.over_budget() else self.workflows[started["workflow"]].run_pass(ctx)
+            llm = MeteredLLM(make_routed_llm(cfg.llm, self.llm_factory), self.store, run_id, cfg, spent_usd=spent, stop=stop)
+            ctx = PassContext(
+                cfg=cfg,
+                input=started["input"],
+                events=events,
+                feedback=feedback,
+                llm=llm,
+                emit=lambda t, **d: self.store.append(run_id, t, **d),
+            )
+            workflow = self.workflows[started["workflow"]]
+            reason = BUDGET_EXCEEDED if llm.over_budget() else workflow.run_pass(ctx)
         except Exception as e:  # recorded, never swallowed: status becomes "failed"
             self.store.append(run_id, "error", message=f"{type(e).__name__}: {e}")
             self.store.append(run_id, "run_finished", status="failed", reason="error")
@@ -144,4 +157,7 @@ class Engine:
         if stop.is_set() and reason != PASSED:  # a draft that passed while the button was pressed is just a passed draft
             reason = STOPPED
         self.store.append(run_id, "loop_stopped", reason=reason)
-        self.store.append(run_id, "gate_opened", reason=reason)
+        if getattr(workflow, "requires_approval", True):
+            self.store.append(run_id, "gate_opened", reason=reason)
+        else:
+            self.store.append(run_id, "run_finished", status="evaluated", reason=reason)

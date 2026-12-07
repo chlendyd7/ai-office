@@ -15,12 +15,12 @@ from __future__ import annotations
 
 import base64
 
-from .config import Criterion, LLMConfig, RunConfig
+from .config import Criterion, RunConfig
 from .convert import IMAGE_TOKENS_WORST, estimate_max_usd as _estimate
 from .extract import MAX_IMAGE_BYTES, image_type
 from .jsonx import extract_json
 from .metered import BudgetExceeded, MeteredLLM
-from .research import single_model_pricing
+from .research import single_model_config
 from .store import RunStore
 from .summary import summarize
 
@@ -121,7 +121,7 @@ def intake(*, store: RunStore, llm_factory, prices: dict[str, dict], images: lis
     else:
         images = check_images(images or [])
     cfg = RunConfig(workflow="intake", rubric=[Criterion(name="-")], budget_usd=max_cost_usd,
-                    llm=LLMConfig(mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=180, max_retries=1), **single_model_pricing(model, prices))
+                    **single_model_config(prices, mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=180, max_retries=1))
     run_id = store.new_run_id()
     store.append(run_id, "run_started", run_id=run_id, workflow="intake", config=cfg.model_dump(), parent=None,
                  input={"images": [{"filename": i["filename"], "bytes": len(i["data"])} for i in images]} if images else {"text_chars": len(text)})

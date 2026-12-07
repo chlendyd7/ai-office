@@ -2,7 +2,7 @@
 Never contains secrets: API keys/endpoints come from environment variables only."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -24,6 +24,13 @@ class LLMConfig(BaseModel):
     scenario: list[float] = Field(default_factory=lambda: [5.0, 7.0, 9.0], min_length=1)
     delay_ms: int = Field(default=0, ge=0)  # fake only: simulated latency per call (to watch a run live)
     provider: str = ""  # real calls only ("hchat" is "a real call" here): "hchat" | "anthropic" | "openai". "" = the server's choice now, fixed into the run's config when it is made
+    providers: dict[str, str] = Field(default_factory=dict)  # per-agent provider override in real runs
+
+    def provider_for(self, agent: str) -> str:
+        return self.providers.get(agent, self.provider) if self.mode == "hchat" else ""
+
+    def model_for(self, agent: str) -> str:
+        return self.models.get(agent, self.model)
 
     @model_validator(mode="after")
     def _pin_provider(self):
@@ -104,6 +111,9 @@ class RunConfig(BaseModel):
     rubric: list[Criterion] = Field(min_length=1)
     pass_score: float = Field(default=8.0, ge=0, le=10)
     max_rounds: int = Field(default=3, ge=1)  # per pass (a human "revise" starts a new pass)
+    stagnation_rounds: int = Field(default=0, ge=0, le=30)  # consecutive rounds without improving the best result; 0 disables the stop
+    revision_strategy: Literal["best", "previous"] = "best"
+    reuse_unchanged_reviews: bool | None = None  # default: reuse within a real automatic pass; scripted scenarios can opt in
     budget_usd: float = Field(default=0.5, gt=0)
     step_mode: bool = False  # pause for a human decision after every round, not only when the loop ends
     prompts: dict[str, str] = Field(default_factory=dict)  # role -> template text; a role left out uses the workflow's built-in prompt

@@ -108,7 +108,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const STATUS={running:"진행 중",awaiting_approval:"결정 대기",approved:"승인",rejected:"반려",failed:"실패"};
 const TONE={running:"run",awaiting_approval:"wait",approved:"ok",rejected:"bad",failed:"bad"};
-const REASON={passed:"기준 점수를 통과했습니다",max_rounds:"라운드 상한에 도달했습니다 (기준 미달)",stopped:'사람이 멈췄습니다',budget_exceeded:"예산 한도에 도달해 중단했습니다",step:"라운드가 끝났습니다 (단계 승인 모드)"};
+const REASON={passed:"기준 점수를 통과했습니다",max_rounds:"라운드 상한에 도달했습니다 (기준 미달)",stagnation:"점수 개선이 정체되어 가장 나은 초안을 남겼습니다",stopped:'사람이 멈췄습니다',budget_exceeded:"예산 한도에 도달해 중단했습니다",step:"라운드가 끝났습니다 (단계 승인 모드)"};
 const DEC={approve:"승인",continue:"계속",revise:"수정 요청",reject:"반려"};
 const POLL_MS=3000;
 
@@ -155,7 +155,9 @@ function roundsHtml(R){
     const fixes=r.fixes.filter(f=>f.score<bar).slice(0,3), ask=fixes.length?fixes:r.fixes.slice(0,2);
     let b="";
     if(r.human) b+=`<div class="rs"><b>내 요청</b>${esc(r.human)}</div>`;
-    if(ask.length||r.prev_blocked.length) b+=`<div class="rs"><b>이 라운드가 고치려던 것</b>${r.prev_blocked.length?`<div class="dn">앞 라운드 막힘: ${r.prev_blocked.map(esc).join(", ")}</div>`:""}${ask.map(f=>`<div>• ${esc(f.name)} ${f.score}점 — ${esc(f.feedback)}</div>`).join("")}</div>`;
+    if(r.reused_from_round) b+=`<div class="rs"><b>동일 초안</b>R${r.reused_from_round} 리뷰를 재사용했습니다.</div>`;
+    if(r.revision) b+=`<div class="rs"><b>수정 기준 R${r.revision.basis_round}</b>${r.revision.strategy==="rebase"?"더 나은 초안으로 돌아가 다시 수정했습니다.":r.revision.strategy==="change_approach"?"점수 정체 후 수정 접근을 바꿨습니다.":"우선 개선 항목을 중심으로 수정했습니다."}</div>`;
+    if(ask.length||r.prev_blocked.length) b+=`<div class="rs"><b>이 라운드가 고치려던 것</b>${r.prev_blocked.length?`<div class="dn">기준 초안의 제약 위반: ${r.prev_blocked.map(esc).join(", ")}</div>`:""}${ask.map(f=>`<div>• ${esc(f.name)} ${f.score}점 — ${esc(f.feedback)}</div>`).join("")}</div>`;
     if(ch) b+=`<div class="rs"><b>바뀐 부분</b><div class="diff">${ch.parts.map(x=>x.op==="same"?`<span class="same">${esc(x.text)}</span>`:`<${x.op==="add"?"ins":"del"}>${esc(x.text)}</${x.op==="add"?"ins":"del"}>`).join(" ")}</div></div>`;
     else if(!i) b+=`<div class="rs muted">첫 글 (비교할 앞 글 없음)</div>`;
     if(r.draft) b+=`<div class="rs"><details><summary>이 라운드 글 전체 (${r.chars}자)</summary><div class="diff">${esc(r.draft)}</div></details></div>`;

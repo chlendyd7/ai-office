@@ -345,6 +345,7 @@ SETTINGS_FIELDS = [
     {"name": "max_tokens", "label": "호출당 최대 출력 토큰", "type": "number", "default": 1500, "min": 16},
     {"name": "pass_score", "label": "통과 점수 (0~10)", "type": "decimal", "default": 8.0, "min": 0, "max": 10},
     {"name": "max_rounds", "label": "라운드 상한 (문항 하나)", "type": "number", "default": 5, "min": 1, "max": 30},
+    {"name": "stagnation_rounds", "label": "점수 정체 시 멈춤", "type": "number", "default": 2, "min": 0, "max": 30},
     {"name": "evidence_chars", "label": "작성자가 한 번에 읽는 내 자료 분량 (글자 수 · 크면 구체적인 사례를 더 쓰지만 호출 비용이 조금 늘어납니다)", "type": "number", "default": 6000, "min": 1000, "max": 30000},
     {"name": "budget_usd", "label": "예산 USD (문항 하나)", "type": "decimal", "default": 0.5, "min": 0.001, "max": 5},
     {"name": "spread_material", "label": "(실험) 다른 문항에 이미 쓴 내용을 작성자에게 보여 주고 그 자료는 빼서 문항마다 다른 경험을 고르게 하기 — 짧은 이력서에서는 효과를 못 봄", "type": "bool", "default": False},
@@ -440,7 +441,7 @@ def run_overrides(s: dict) -> dict:
     if s["mode"] == "hchat":
         llm["models"].update({f"loop:{a['id']}": a["model"] for a in agents})
         llm["models"].update({f"reviewer:{r['id']}": r.get("model") or s["model_reviewer"] for r in reviewers})
-    return {"llm": llm, "pass_score": s["pass_score"], "max_rounds": s["max_rounds"], "budget_usd": s["budget_usd"],
+    return {"llm": llm, "pass_score": s["pass_score"], "max_rounds": s["max_rounds"], "stagnation_rounds": s["stagnation_rounds"], "budget_usd": s["budget_usd"],
             "step_mode": s["step_mode"], "rubric": s.get("rubric") or PROJECT_RUBRIC, **({"loop": s["loop"], "loop_agents": agents} if s.get("loop") else {}),
             "reviewers": reviewers, "min_score": s.get("reviewer_min_score") or 0}
 

@@ -436,7 +436,7 @@ const STATE_TXT={done:"완료",run:"진행 중",idle:"대기",wait:"결정 대�
 const STATE_CLS={done:"ok",run:"",idle:"",wait:"wait",block:"bad"};
 const rowsHtml=(rows,firstCls)=>`<div class="rows">${rows.map(([k,x],i)=>`<div class="row"><span>${k}</span><b class="${i===0?firstCls||"":""}">${x}</b></div>`).join("")}</div>`;
 const curRound=v=>v.rounds.find(r=>r.n===v.round)||null;
-const REASON_TXT={passed:"통과 점수 도달",max_rounds:"라운드 상한 도달 (기준 미달)",stopped:"사람이 멈췄습니다",budget_exceeded:"예산 소진",step:"한 라운드 끝 (단계 승인)"};
+const REASON_TXT={passed:"통과 점수 도달",max_rounds:"라운드 상한 도달 (기준 미달)",stagnation:"점수 개선 정체",stopped:"사람이 멈췄습니다",budget_exceeded:"예산 소진",step:"한 라운드 끝 (단계 승인)"};
 
 /* 실패한 실행: 왜 실패했는지, 어떻게 하면 되는지 (서버가 풀어 준 말 + 기록된 오류) */
 function failHtml(v){
@@ -490,6 +490,7 @@ function callBody(c,v){
   let h="";
   if(c.purpose==="write"&&c.received){
     const g=c.received, parts=[];
+    if(g.strategy) parts.push(`<div class="cap">수정 기준 R${g.from_round}${g.strategy==="rebase"?" · 더 나은 초안으로 복귀":g.strategy==="change_approach"?" · 수정 접근 변경":""}${g.priorities.length?" · 우선 개선 "+esc(g.priorities.join(", ")):""}</div>`);
     if(g.criteria.length) parts.push(`<div class="cap">받은 수정 지시 — 라운드 ${g.from_round}의 리뷰 (낮은 점수 순)</div>`+critHtml([...g.criteria].sort((a,b)=>a.score-b.score)));
     if(g.blocked_by.length) parts.push(`<div class="cap">코드 검사에 걸린 것</div><ul class="pts">${g.blocked_by.map(b=>`<li class="bad">${esc(b)}</li>`).join("")}</ul>`);
     if(g.agent_notes.length) parts.push(`<div class="cap">추가한 에이전트의 메모</div>`+g.agent_notes.map(n=>`<div class="crit"><div class="h"><b>${esc(n.label||n.id||"")}</b></div><div class="f">${esc(n.note)}</div></div>`).join(""));
@@ -548,7 +549,7 @@ function resultsHtml(v){
   const same=bestW&&bestW.seq===lastW.seq;
   return `<div class="sec"><div class="sec-l"><span>결과 글</span><span class="note-s" style="margin:0">눌러서 펼침</span></div>`+
     (same?item("last",ad?"채택된 글 · 마지막 글과 같음":"마지막 글 · 가장 높은 점수와 같음",lastW,true)
-         :(bestW?item("best",ad?"채택된 글 (가장 높은 점수)":"가장 높은 점수의 글",bestW,true):"")+item("last",ad?"마지막 글 (채택되지 않음)":"마지막 글",lastW,true))+`</div>`;
+         :(bestW?item("best",ad?"채택된 글":"가장 높은 점수의 글",bestW,true):"")+item("last",ad?"마지막 글 (채택되지 않음)":"마지막 글",lastW,true))+`</div>`;
 }
 function loopDetail(){
   const v=cur, scored=v.rounds.filter(r=>r.score!=null), last=scored[scored.length-1], best=scored.length?Math.max(...scored.map(r=>r.score)):null;
@@ -582,7 +583,7 @@ function loopDetail(){
       const low=[...r.criteria].sort((a,b)=>a.score-b.score).slice(0,2);
       const pts=r.blocked_by.map(b=>`<li class="bad">${esc(b)}</li>`).concat(r.score!=null?low.map(c=>`<li>낮은 항목 · ${esc(c.name)} ${sc(c.score)}</li>`):[]).concat(r.reviewers&&r.reviewers.length?[`<li>리뷰어별 · ${r.reviewers.map(x=>`${esc(x.label)} <span class="num">${sc(x.total)}</span>`).join(" · ")}</li>`]:[]);
       return `<div class="round${r.live?" cur":""}"><div class="round-h"><b>라운드 ${r.n}${v.adopted_round===r.n?' <span class="chg">채택</span>':""}</b><span class="t num">${tot.toFixed(0)}초${r.live?" 경과":""}</span><span class="sc num ${pass?"pass":r.live?"live":""}">${r.live?"진행 중":r.score!=null?sc(r.score)+"점":"—"}${chg}</span></div>
-        <div class="gantt">${seg("a",r.agent_s,"critic")}${seg("w",r.write_s,"write")}${seg("r",r.review_s,"review")}</div><div class="round-m num">토큰 ${r.tokens.toLocaleString()} · ${usd(r.cost_usd)}</div>
+        <div class="gantt">${seg("a",r.agent_s,"critic")}${seg("w",r.write_s,"write")}${seg("r",r.review_s,"review")}</div><div class="round-m num">토큰 ${r.tokens.toLocaleString()} · ${usd(r.cost_usd)}${r.reused_from_round?` · R${r.reused_from_round} 리뷰 재사용`:''}</div>
         ${pts.length?`<ul class="pts">${pts.join("")}</ul>`:""}</div>`;
     }).join("")+`</div>`;
   } else h+=`<div class="sec"><div class="sec-l">라운드 기록</div><div class="box">아직 호출이 시작되지 않았습니다.</div></div>`;
@@ -622,7 +623,7 @@ function nodeDetail(id){
   const cls=STATE_CLS[n.state];
   const rows=[["상태",esc(n.label&&n.state!=="idle"?n.label:STATE_TXT[n.state])]];
   if(id==="w"&&r) rows.push(["작성 소요",`<span class="num">${r.write_s.toFixed(1)}초</span>`]);
-  if(id==="r"&&r) rows.push(["리뷰 소요",`<span class="num">${r.review_s.toFixed(1)}초</span>`]);
+  if(id==="r"&&r) rows.push(r.reused_from_round?["동일 초안",`R${r.reused_from_round} 리뷰 재사용`]:["리뷰 소요",`<span class="num">${r.review_s.toFixed(1)}초</span>`]);
   if((id==="w"||id==="r")&&r) rows.push(["이번 라운드",`<span class="num">토큰 ${r.tokens.toLocaleString()} · ${usd(r.cost_usd)}</span>`]);
   if(n.elapsed_s!=null) rows.push(["경과",`<span class="num elapsed" data-t="${n.elapsed_s}">${fmt(n.elapsed_s)}</span>`]);
   if(id==="c"&&r&&r.score!=null) rows.push(["총점",`<span class="num">${sc(r.score)} / 10 · 통과 ${sc(v.pass_score)}</span>`]);

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 
+from ..llm.models import resolve_for_provider
 from .config import Criterion, LLMConfig, Pricing, RunConfig
 from .metered import SEARCH_TOKENS_WORST, BudgetExceeded, MeteredLLM
 from .store import RunStore
@@ -52,12 +53,22 @@ class ResearchError(ValueError):
     """The research did not produce something worth storing; the message says why."""
 
 
-def single_model_pricing(model: str, prices: dict[str, dict]) -> dict:
-    """RunConfig pricing for a run that uses ONE model. The budget guard takes the highest configured price as the worst case, so listing
-    every verified model (or leaving the $3/$15 default estimate next to a cheaper model) would make a run on a cheap model look expensive."""
+def billed_model(cfg: LLMConfig) -> str:
+    if cfg.mode == "hchat":
+        try:
+            return resolve_for_provider(cfg.model, cfg.provider)
+        except ValueError:
+            pass  # the real call will report an invalid model through the workflow's normal error handling
+    return cfg.model
+
+
+def single_model_config(prices: dict[str, dict], **settings) -> dict:
+    llm = LLMConfig(**settings)
+    model = llm.model = billed_model(llm)
     if model not in prices:
-        return {}  # price not verified: the default estimate applies, and the Ops settings card says so
-    return {"pricing": Pricing(**prices[model]), "pricing_models": {model: Pricing(**prices[model])}}
+        return {"llm": llm}  # price not verified: the default estimate applies
+    price = Pricing(**prices[model])
+    return {"llm": llm, "pricing": price, "pricing_models": {model: price}}
 
 
 def estimate_max_usd(model: str, searches: int, prices: dict[str, dict]) -> float:
@@ -107,7 +118,7 @@ def research(*, store: RunStore, llm_factory, prices: dict[str, dict], company: 
     """-> {"text", "meta", "warnings", "run_id", "cost_usd", "tokens_in", "tokens_out", "searches"}. Raises ResearchError.
     Every attempt, even a refused or failed one, leaves a `research` run in the record."""
     cfg = RunConfig(workflow="research", rubric=[Criterion(name="-")], budget_usd=budget_usd,
-                    llm=LLMConfig(mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=180, max_retries=1), **single_model_pricing(model, prices))
+                    **single_model_config(prices, mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=180, max_retries=1))
     run_id = store.new_run_id()
     store.append(run_id, "run_started", run_id=run_id, workflow="research", config=cfg.model_dump(), parent=None, **(link or {}),
                  input={"company": company, "role": role, "max_searches": max_searches})

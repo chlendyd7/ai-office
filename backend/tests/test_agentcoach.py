@@ -198,6 +198,38 @@ def test_the_coach_checks_an_instruction_through_the_app_and_saves_nothing(api):
     assert not any(x["workflow"] == "coach" for x in api.get("/api/office/runs").json())  # housekeeping, not a decision for the Office
 
 
+def test_agent_preview_is_free_uses_the_selected_role_and_saves_nothing(api):
+    before = api.get("/api/runs").json()
+    guidance = "근거에 있는 행동을 중심으로 첫 문단을 다시 써 주세요."
+    url = "/api/agent-registry/coach/preview"
+    writer = api.post(url, json={"role": "writer", "label": "서술 개선", "guidance": guidance, "mode": "hchat"}).json()
+    assert not writer["lint"]
+    assert "[작성자 성향 — 서술 개선]" in writer["prompt"] and guidance in writer["prompt"] and "[근거 자료]" in writer["prompt"]
+    critic = api.post(url, json={"role": "critic", "guidance": guidance}).json()
+    assert [f["kind"] for f in critic["lint"]] == ["rewrites"]
+    assert "고칠 점" in critic["starter"] or "고칠 방법" in critic["starter"]
+    reviewer = api.post(url, json={"role": "reviewer", "guidance": "직무에서 요구한 역량과 실제 행동의 연결을 심사하세요."}).json()
+    assert "[채점 기준점]" in reviewer["prompt"] and "[루브릭]" in reviewer["prompt"]
+    assert api.post(url, json={"role": "reviewer", "tools": ["web_search"]}).status_code == 400
+    assert api.get("/api/runs").json() == before and not custom_agents(api)
+
+
+def test_agent_sample_comparison_runs_both_instructions_without_registering(api):
+    path = "/api/agent-registry/coach/compare"
+    request = {"role": "reviewer", "label": "직무 리뷰어", "guidance": "이 답변의 직무 연결을 엄격하게 평가하세요."}
+    assert api.post(path, json=request | {"mode": "hchat"}).status_code == 400
+    assert api.get("/api/runs").json() == []
+    response = api.post(path, json=request)
+    assert response.status_code == 200
+    first, second = response.json()["results"]
+    assert [first["variant"], second["variant"]] == ["default", "custom"]
+    assert first["criteria"] == second["criteria"] and first["score"] == second["score"] == 5
+    events = [api.get(f"/api/runs/{r['run_id']}").json()["events"] for r in (first, second)]
+    original, variant = [next(e["prompt"] for e in series if e["type"] == "llm_call") for series in events]
+    assert "[심사자 성향" not in original and "[심사자 성향 — 직무 리뷰어]" in variant
+    assert request["guidance"] in variant and custom_agents(api) == []
+
+
 def test_the_code_lints_the_persons_text_and_the_free_coach_that_echoes_a_bad_instruction_is_not_believed(api):
     out = api.post("/api/agent-registry/coach/check", json={"label": "x", "guidance": G + " 글을 다시 써 준다", "tools": []}).json()
     assert [f["kind"] for f in out["lint"]] == ["rewrites"]  # found in the person's own text, by code

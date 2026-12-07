@@ -29,11 +29,13 @@ from ..core.chats import Chats
 from ..core.pricing import load_prices, read_pricing_file
 from ..core import postings as postings_mod
 from ..core.projects import Projects
-from ..core.research import estimate_max_usd as estimate_research_usd, research
+from ..core import quality
+from ..core.research import billed_model, estimate_max_usd as estimate_research_usd, research
+from ..llm.models import resolve_for_provider
 from ..core.store import RunStore
 from ..core import agentcoach as coach_mod, agents as agents_mod, linkread as linkread_mod, report as report_mod, tools as tools_mod, tools_page as tools_page_mod
 from ..core.rounds import history as round_history
-from ..core.summary import derive_status, summarize
+from ..core.summary import derive_status, result_score, summarize
 from ..core import llmproviders as llm_providers
 from ..llm.factory import make_llm
 from ..offices import OFFICES
@@ -48,7 +50,7 @@ BACKEND = Path(__file__).resolve().parents[2]
 ENV_FILE = BACKEND / ".env"  # where keys typed on a screen are written (git-ignored); tests point this somewhere else
 STATIC = Path(__file__).parent / "static"
 PRICING_FILE = BACKEND / "pricing.json"
-INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline", "promptmaker", "custom", "brief", "analyze", "linkread", "coach", "qsort", "chat"}  # runs that record a model call for housekeeping (document conversion): not decisions, not for the Office
+INTERNAL_WORKFLOWS = {"convert", "research", "match", "intake", "consistency", "pipeline", "promptmaker", "custom", "brief", "analyze", "linkread", "coach", "qsort", "chat", quality.WORKFLOW}  # these runs stay in Ops
 
 
 class StartReq(BaseModel):
@@ -61,6 +63,18 @@ class StartReq(BaseModel):
 class RerunReq(BaseModel):
     overrides: dict = Field(default_factory=dict)
     prompt_refs: dict[str, str] = Field(default_factory=dict)
+
+
+class QualityCompareReq(BaseModel):
+    case: Literal["regression", "stagnation", "missing_evidence", "repeated_draft"]
+    overrides: dict = Field(default_factory=dict)
+    prompt_refs: dict[str, str] = Field(default_factory=dict)
+    confirm_real: bool = False
+
+
+class QualityReviewReq(BaseModel):
+    preferred: Literal["previous", "best", "tie"]
+    reason: str = Field(max_length=1000)
 
 
 class DatasetReq(BaseModel):
@@ -159,6 +173,7 @@ class FromIntakeReq(BaseModel):
 
 
 class CoachReq(BaseModel):
+    role: Literal["critic", "writer", "reviewer"] = "critic"
     label: str = ""
     guidance: str = ""
     goal: str = ""
@@ -760,10 +775,18 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
 
     @app.post("/api/queue")
     def queue_add(req: EnqueueReq):
+        provider = llm_providers.active_provider()
         for i, j in enumerate(req.jobs, 1):  # validate everything first: all or nothing, and fail before any money is at stake
+            if j.workflow == quality.WORKFLOW:
+                raise HTTPException(400, "품질 비교 화면에서 평가를 시작해 주세요")
             j.overrides, j.prompt_refs = with_prompts(j.workflow, j.overrides, j.prompt_refs), {}
+            llm = j.overrides.get("llm")
+            if isinstance(llm, dict) and llm.get("mode") == "hchat" and not llm.get("provider"):
+                j.overrides = {**j.overrides, "llm": {**llm, "provider": provider}}
             try:
-                eng.validate(j.workflow, j.overrides)
+                cfg = eng.validate(j.workflow, j.overrides)
+                if cfg.llm.mode == "hchat":
+                    j.overrides = cfg.model_dump()  # freeze provider, resolved models and prices at enqueue
             except KeyError:
                 raise HTTPException(400, f"job {i}: unknown workflow {j.workflow!r}")
             except (ValidationError, ValueError) as e:
@@ -809,6 +832,18 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         st = llm_providers.status()
         return {"hchat": {"configured": st["providers"]["hchat"]["configured"], "missing": st["providers"]["hchat"]["missing"]}, **st}
 
+    @app.get("/api/llm/preview")
+    def llm_preview(model: str, provider: str = ""):
+        if not model.strip():
+            raise HTTPException(400, "모델 이름을 입력해 주세요")
+        provider = provider or llm_providers.active_provider()
+        actual = clean(resolve_for_provider, model.strip(), provider)
+        return {"provider": provider, "label": llm_providers.provider_or_error(provider).label, "model": actual,
+                "pricing": eng.prices.get(actual), "missing": llm_providers.missing(provider)}
+
+    def estimate_model(model: str, mode: str = "hchat") -> str:
+        return billed_model(LLMConfig(model=model, mode=mode))
+
     @app.put("/api/llm/provider")
     def llm_set_provider(req: LLMProviderReq):
         clean(llm_providers.set_active, req.provider, env_file=env_file)
@@ -837,7 +872,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
     # ---- Ops surface: everything ----
     @app.get("/api/workflows")
     def workflows():
-        return {name: wf.default_config() for name, wf in eng.workflows.items()}
+        return {name: wf.default_config() for name, wf in eng.workflows.items() if name != quality.WORKFLOW}
 
     @app.get("/api/workflows/{name}/spec")
     def workflow_spec(name: str):
@@ -952,7 +987,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                     raise HTTPException(400, f"{req.base} is a {got['role']} prompt, not {req.role}")
                 base = got["body"]
         if req.mode == "hchat" and not req.confirm_real:
-            worst = promptmaker_mod.estimate_max_usd(req.model, promptmaker_mod.build_request(req.role, spec, req.instruction, base), eng.prices)
+            worst = promptmaker_mod.estimate_max_usd(estimate_model(req.model), promptmaker_mod.build_request(req.role, spec, req.instruction, base), eng.prices)
             raise HTTPException(400, f"실제 LLM 호출은 비용이 듭니다 (모델 {req.model}, 최대 2회 시도, 최악 약 ${worst}). confirm_real=true 로 확인해 주세요")
         return clean(promptmaker_mod.make, store=store, llm_factory=eng.llm_factory, prices=eng.prices, role=req.role, spec=spec, instruction=req.instruction,
                      base=base, model=req.model, mode=req.mode)
@@ -1013,8 +1048,9 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 good = ok_text(a)
                 if req.on_bad_pages == "ask":
                     n = {s: [p["n"] for p in a["pages"] if p["status"] == s] for s in ("ok", "empty", "garbled", "image")}
+                    model = estimate_model(req.model, req.mode)
                     return {"needs_conversion": True, "kind": a["kind"], "total_pages": len(a["pages"]), "pages": n, "can_skip": bool(good),
-                            "model": req.model, "mode": req.mode, "max_usd": estimate_max_usd(a["kind"], len(bad), req.model, eng.prices)}
+                            "model": model, "mode": req.mode, "max_usd": estimate_max_usd(a["kind"], len(bad), model, eng.prices)}
                 if req.on_bad_pages == "skip":
                     if not good:
                         raise ExtractError("건너뛰면 저장할 글자가 남지 않습니다. LLM 변환을 선택하거나 글자를 복사할 수 있는 파일로 올려 주세요")
@@ -1123,7 +1159,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             did = ev[0].get("deliverable_id", "")
             if did and did not in texts and sm["result"] and sm["status"] in ("awaiting_approval", "approved"):
                 texts[did] = sm["result"]["content"]  # the newest answer a run produced
-            last = sm["scores"][-1] if sm["scores"] else None
+            last = result_score(sm) if sm["status"] != "running" else (sm["scores"][-1] if sm["scores"] else None)
             runs.setdefault(ev[0].get("deliverable_id", ""), []).append({
                 "run_id": rid, "status": sm["status"], "stop_reason": sm["stop_reason"], "rounds": sm["rounds"], "cost_usd": sm["totals"]["cost_usd"],
                 "score": last["total"] if last else None, "blocked_by": last["blocked_by"] if last else [], "error": sm["error"],
@@ -1224,7 +1260,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         except (ValueError, TypeError):
             raise HTTPException(400, "이미지 데이터를 읽을 수 없습니다 (base64)")
         if req.mode == "hchat" and not req.confirm_real:
-            worst = intake_mod.estimate_max_usd(len(images), req.model, eng.prices)
+            worst = intake_mod.estimate_max_usd(len(images), estimate_model(req.model), eng.prices)
             raise HTTPException(400, f"실제 LLM 호출은 비용이 듭니다 (이미지 {len(images)}장, 모델 {req.model}, 최악 약 ${worst}). confirm_real=true 로 확인해 주세요")
         return clean(intake_mod.intake, store=store, llm_factory=eng.llm_factory, prices=eng.prices, images=images, prompt=office.intake["prompt"],
                      brief_fields=office.intake["brief_fields"], parse_item=office.intake["parse_item"], model=req.model, mode=req.mode)
@@ -1295,7 +1331,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 raise HTTPException(400, "이미지와 글 중 하나만 넣어 주세요")
             model = intake_mod.DEFAULT_MODEL
             if req.mode == "hchat" and not req.confirm_real:
-                worst = intake_mod.estimate_text_max_usd(req.text, office.intake["text_prompt"], model, eng.prices)
+                worst = intake_mod.estimate_text_max_usd(req.text, office.intake["text_prompt"], estimate_model(model), eng.prices)
                 raise HTTPException(400, f"실제 LLM 호출은 비용이 듭니다 (글 읽기, 모델 {model}, 최악 약 ${worst}). confirm_real=true 로 확인해 주세요")
             proposal = clean(intake_mod.intake, store=store, llm_factory=eng.llm_factory, prices=eng.prices, text=req.text, prompt=office.intake["prompt"],
                              text_prompt=office.intake["text_prompt"], brief_fields=office.intake["brief_fields"], parse_item=office.intake["parse_item"], model=model, mode=req.mode)
@@ -1680,7 +1716,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         if not tool_ok(st, "researcher", "web_search"):
             raise HTTPException(400, tools_mod.denial("researcher", "web_search"))
         if st["mode"] == "hchat" and not req.confirm_real:
-            raise HTTPException(400, f"실제 웹 검색은 비용이 듭니다 (검색 {st['research_searches']}회까지, 최대 약 ${estimate_research_usd(st['model_researcher'], st['research_searches'], eng.prices)}). confirm_real=true 로 확인해 주세요")
+            raise HTTPException(400, f"실제 웹 검색은 비용이 듭니다 (검색 {st['research_searches']}회까지, 최대 약 ${estimate_research_usd(estimate_model(st['model_researcher']), st['research_searches'], eng.prices)}). confirm_real=true 로 확인해 주세요")
         out = clean(research, store=store, llm_factory=eng.llm_factory, prices=eng.prices, company=subject["company"], role=subject.get("role", ""),
                     model=st["model_researcher"], mode=st["mode"], max_searches=st["research_searches"], budget_usd=st["research_budget_usd"], link={"project_id": project_id},
                     guidance=st.get("guidance_researcher", ""))
@@ -1739,7 +1775,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         """Worst case of a whole brief: the web search plus the choosing call (its prompt sized for the web passages it may be given)."""
         room = "가" * (brief_mod.MAX_WEB_PASSAGES * 400)
         prompt = brief_mod.prepare(company, role, jd, brief_mod.sources_of(facts=facts, business=business, snippets=[{"url": "u", "title": "", "text": room}]))
-        return round(estimate_research_usd(st["model_researcher"], st["research_searches"], eng.prices) + brief_mod.estimate_max_usd(st["model_brief"], prompt, eng.prices), 4)
+        return round(estimate_research_usd(estimate_model(st["model_researcher"], st["mode"]), st["research_searches"], eng.prices) + brief_mod.estimate_max_usd(estimate_model(st["model_brief"], st["mode"]), prompt, eng.prices), 4)
 
     @app.post("/api/projects/{project_id}/company/brief")
     def project_brief(project_id: str, req: ResearchReq):
@@ -1786,7 +1822,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
 
     def plan_estimate(st: dict, args: tuple) -> float:
         company, role, jd, qs, ev, items = args
-        return qplan_mod.estimate_max_usd(st["model_analyst"], qplan_mod.prepare(company, role, jd, qs, ev, items)[0], eng.prices)
+        return qplan_mod.estimate_max_usd(estimate_model(st["model_analyst"], st["mode"]), qplan_mod.prepare(company, role, jd, qs, ev, items)[0], eng.prices)
 
     @app.post("/api/projects/{project_id}/questions/plan")
     def project_questions_plan(project_id: str, req: ResearchReq):
@@ -1903,18 +1939,18 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             raise HTTPException(400, "mode must be 'fake' or 'hchat'")
         st = office_or_400(OUTBOX_OFFICE).clean_settings(global_defaults())
         model, budget = st["model_coach"], st["coach_budget_usd"]
-        text = {"check": coach_mod.check_prompt(req.label, req.guidance, req.tools), "draft": coach_mod.draft_prompt(req.goal), "talk": coach_mod.talk_prompt(req.message, req.history, req.label, req.guidance, req.tools), "try": req.guidance + req.sample}[kind]
+        text = {"check": coach_mod.check_prompt(req.label, req.guidance, req.tools, req.role), "draft": coach_mod.draft_prompt(req.goal), "talk": coach_mod.talk_prompt(req.message, req.history, req.label, req.guidance, req.tools, req.role), "try": req.guidance + req.sample}[kind]
         used = (req.model or "claude-haiku-4-5") if kind == "try" else model
         if req.mode == "hchat" and not req.confirm_real:
-            raise HTTPException(400, f"실제 호출은 비용이 듭니다 (코치 {kind}, 모델 {used}, 최악 약 ${coach_mod.estimate_max_usd(used, text, eng.prices)}). confirm_real=true 로 확인해 주세요")
+            raise HTTPException(400, f"실제 호출은 비용이 듭니다 (코치 {kind}, 모델 {used}, 최악 약 ${coach_mod.estimate_max_usd(estimate_model(used), text, eng.prices)}). confirm_real=true 로 확인해 주세요")
         common = dict(store=store, llm_factory=eng.llm_factory, prices=eng.prices, mode=req.mode, budget_usd=budget)
         try:
             if kind == "check":
-                return coach_mod.check(label=req.label, guidance=req.guidance, tools=req.tools, model=model, **common)
+                return coach_mod.check(label=req.label, guidance=req.guidance, tools=req.tools, model=model, role=req.role, **common)
             if kind == "draft":
                 return coach_mod.draft(goal=req.goal, model=model, **common)
             if kind == "talk":
-                return coach_mod.talk(message=req.message, history=req.history, label=req.label, guidance=req.guidance, tools=req.tools, model=model, **common)
+                return coach_mod.talk(message=req.message, history=req.history, label=req.label, guidance=req.guidance, tools=req.tools, model=model, role=req.role, **common)
             return coach_mod.try_agent(label=req.label, guidance=req.guidance, tools=req.tools, sample=req.sample, model=used, **common)
         except coach_mod.CoachError as e:
             raise HTTPException(400, str(e))
@@ -1924,6 +1960,16 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         """The coach reads the instruction of an agent being made: what is wrong with it (each problem quoting the instruction), an improved version, a suggested
         name and tools. Nothing is saved."""
         return coach_run("check", req)
+
+    @app.post("/api/agent-registry/coach/preview")
+    def coach_preview(req: CoachReq):
+        return clean(coach_mod.preview, req.label, req.guidance, req.tools, req.role)
+
+    @app.post("/api/agent-registry/coach/compare")
+    def coach_compare(req: CoachReq):
+        model = req.model or "claude-haiku-4-5"
+        return clean(coach_mod.compare_sample, store=store, llm_factory=eng.llm_factory, prices=eng.prices, label=req.label,
+                     guidance=req.guidance, role=req.role, model=model, mode=req.mode, confirm_real=req.confirm_real)
 
     @app.post("/api/agent-registry/coach/draft")
     def coach_draft(req: CoachReq):
@@ -2088,7 +2134,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             if missing:
                 raise HTTPException(400, f"실제 LLM 설정이 없습니다 (환경변수 {', '.join(missing)})")
             if not req.confirm_real:
-                raise HTTPException(400, f"실제 호출은 비용이 듭니다 ({chat_cost_note(req.model or CHAT_DEFAULT_MODEL, eng.prices)}). confirm_real=true 로 확인해 주세요")
+                raise HTTPException(400, f"실제 호출은 비용이 듭니다 ({chat_cost_note(estimate_model(req.model or CHAT_DEFAULT_MODEL), eng.prices)}). confirm_real=true 로 확인해 주세요")
         try:
             return chat.send(chat_id, req.text, mode=req.mode, model=req.model)
         except ChatBusy as e:
@@ -2152,7 +2198,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         clean(projects.library.require_verified, [r["id"] for r in jd_rs + ev_rs])
         st = clean(office.clean_settings, p["settings"])
         if st["mode"] == "hchat" and not req.confirm_real:
-            worst = matching_mod.estimate_max_usd(st["model_matcher"], matching_mod.prepare(matching_mod.jd_text(jd_rs), ev_rs, st.get("guidance_matcher", ""))["prompt"], eng.prices)
+            worst = matching_mod.estimate_max_usd(estimate_model(st["model_matcher"], st["mode"]), matching_mod.prepare(matching_mod.jd_text(jd_rs), ev_rs, st.get("guidance_matcher", ""))["prompt"], eng.prices)
             raise HTTPException(400, f"실제 LLM 호출은 비용이 듭니다 (모델 {st['model_matcher']}, 최악 약 ${worst}, 예산 ${st['matching_budget_usd']}). confirm_real=true 로 확인해 주세요")
         out = clean(matching_mod.match, store=store, llm_factory=eng.llm_factory, prices=eng.prices, jd_resources=jd_rs, evidence=ev_rs,
                     model=st["model_matcher"], mode=st["mode"], budget_usd=st["matching_budget_usd"], link={"project_id": project_id},
@@ -2242,7 +2288,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 if r["source_type"] == "custom" and projects.library.get_resource(r["id"])["meta"].get("custom_id") == agent["id"] \
                         and projects.library.get_resource(r["id"])["meta"].get("inputs_hash") == h:
                     return {"will": "skip", "reason": "같은 입력으로 만든 결과가 이미 있음", "est_usd": 0.0}
-            est = customstep_mod.estimate_max_usd(agent["model"], customstep_mod.build_prompt(agent["guidance"], inputs)[0], eng.prices)
+            est = customstep_mod.estimate_max_usd(estimate_model(agent["model"], st["mode"]), customstep_mod.build_prompt(agent["guidance"], inputs)[0], eng.prices)
             return {"will": "run", "reason": "", "est_usd": 0.0 if free else min(est, agent["budget_usd"] * 2)}  # the agent's own budget refuses a call that could exceed it
 
         def fn(ctx):
@@ -2341,7 +2387,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 return {"will": "skip", "reason": tools_mod.denial("researcher", "web_search"), "est_usd": 0.0}
             if project_facts(pid)["research"] != "none":
                 return {"will": "skip", "reason": "조사 글이 이미 있음", "est_usd": 0.0}
-            return {"will": "run", "reason": "", "est_usd": usd(estimate_research_usd(st["model_researcher"], st["research_searches"], eng.prices))}
+            return {"will": "run", "reason": "", "est_usd": usd(estimate_research_usd(estimate_model(st["model_researcher"], st["mode"]), st["research_searches"], eng.prices))}
 
         def research_fn(ctx):
             pl = research_plan()
@@ -2358,7 +2404,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 return {"will": "skip", "reason": "직무 설명 또는 근거 자료가 없음", "est_usd": 0.0}
             if f["matching"] and not f["matching"]["stale"]:
                 return {"will": "skip", "reason": "매칭표가 이미 있음", "est_usd": 0.0}
-            return {"will": "run", "reason": "", "est_usd": usd(matching_mod.estimate_max_usd(st["model_matcher"], matching_mod.prepare(matching_mod.jd_text(jd_rs), ev_rs, st.get("guidance_matcher", ""))["prompt"], eng.prices))}
+            return {"will": "run", "reason": "", "est_usd": usd(matching_mod.estimate_max_usd(estimate_model(st["model_matcher"], st["mode"]), matching_mod.prepare(matching_mod.jd_text(jd_rs), ev_rs, st.get("guidance_matcher", ""))["prompt"], eng.prices))}
 
         def matching_fn(ctx):
             pl = matching_plan()
@@ -2397,7 +2443,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
                 return {"will": "skip", "reason": "답변이 2개 미만 (작성 뒤에 점검)", "est_usd": 0.0}
             if f["consistency"] and not f["consistency"]["stale"]:
                 return {"will": "skip", "reason": "점검 결과가 최신", "est_usd": 0.0}
-            return {"will": "run", "reason": "", "est_usd": usd(consistency_mod.estimate_max_usd(st["model_checker"], f["_answers"], eng.prices, st.get("guidance_checker", "")))}
+            return {"will": "run", "reason": "", "est_usd": usd(consistency_mod.estimate_max_usd(estimate_model(st["model_checker"], st["mode"]), f["_answers"], eng.prices, st.get("guidance_checker", "")))}
 
         def consistency_fn(ctx):
             pl = consistency_plan()
@@ -2579,16 +2625,21 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
     def list_runs():
         out = []
         for rid in reversed(store.list_runs()):
-            s = summarize(store.read(rid))
+            ev = store.read(rid)
+            s = summarize(ev)
+            comparison = ev[0].get("comparison")
             out.append({
                 "run_id": rid, "workflow": s["workflow"], "status": s["status"], "stop_reason": s["stop_reason"],
                 "rounds": s["rounds"], "tokens": s["totals"]["tokens_in"] + s["totals"]["tokens_out"],
                 "cost_usd": s["totals"]["cost_usd"], "last_score": s["scores"][-1]["total"] if s["scores"] else None,
+                **({"comparison": comparison} if comparison else {}),
             })
         return out
 
     @app.post("/api/runs")
     def start_run(req: StartReq):
+        if req.workflow == quality.WORKFLOW:
+            raise HTTPException(400, "품질 비교 화면에서 평가를 시작해 주세요")
         try:
             run_id = eng.create(req.workflow, req.input, with_prompts(req.workflow, req.overrides, req.prompt_refs))
         except KeyError:
@@ -2598,12 +2649,44 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
         threading.Thread(target=eng.run_pass, args=(run_id,), daemon=True).start()
         return {"run_id": run_id}
 
+    @app.get("/api/quality-comparisons/cases")
+    def quality_cases():
+        return quality.case_list()
+
+    @app.post("/api/quality-comparisons")
+    def quality_compare(req: QualityCompareReq):
+        settings = with_prompts("cover_letter", req.overrides, req.prompt_refs)
+        pair = clean(quality.create_pair, eng, req.case, settings, confirm_real=req.confirm_real)
+
+        def run_pair():
+            for run_id in pair.values():
+                eng.run_pass(run_id)
+
+        threading.Thread(target=run_pair, daemon=True).start()
+        return pair
+
+    @app.post("/api/quality-comparisons/{run_id}/review")
+    def quality_review(run_id: str, req: QualityReviewReq):
+        events = events_or_404(run_id)
+        link = events[0].get("comparison", {})
+        if link.get("variant") != "best":
+            raise HTTPException(404, "품질 비교 실행을 찾지 못했습니다")
+        peer = events_or_404(link["peer"])
+        if peer[0].get("comparison", {}).get("peer") != run_id:
+            raise HTTPException(409, "비교에 연결된 실행 기록이 일치하지 않습니다")
+        summaries = [summarize(series) for series in (events, peer)]
+        if not all(s["status"] == "evaluated" and s["result"] and result_score(s) for s in summaries):
+            raise HTTPException(409, "두 결과물이 모두 작성되고 채점된 뒤 평가를 저장할 수 있습니다")
+        if not req.reason.strip():
+            raise HTTPException(400, "판단 이유를 한 줄 이상 적어 주세요")
+        return store.append(run_id, "quality_review", preferred=req.preferred, reason=req.reason.strip())
+
     @app.post("/api/runs/{run_id}/rerun")
     def rerun(run_id: str, req: RerunReq):
         """Same input and settings snapshot (optionally with overrides) as a new run, to compare against the original."""
         started = events_or_404(run_id)[0]
         if started["workflow"] in INTERNAL_WORKFLOWS:
-            raise HTTPException(400, "a document conversion is not re-run from here: upload the file again from the library")
+            raise HTTPException(400, "이 실행은 원래 화면에서 다시 시작해 주세요")
         try:
             overrides = with_prompts(started["workflow"], req.overrides, req.prompt_refs)
             link = {k: started[k] for k in ("project_id", "deliverable_id") if started.get(k)}  # a re-run of a project's answer stays that project's answer

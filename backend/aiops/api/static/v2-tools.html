@@ -107,7 +107,7 @@ details.pr pre{margin:0;padding:4px 14px 12px;white-space:pre-wrap;word-break:br
           <select id="llm-prov" aria-label="LLM 제공자"></select>
           <div id="llm-note" class="muted" style="font-size:12px;margin:4px 0 0"></div>
           <div id="llm-fields"></div>
-          <p style="margin:10px 0 0"><button class="sm" id="llm-save" type="button">저장하고 사용</button> <button class="ghost sm" id="llm-test" type="button">연결 테스트</button></p>
+          <p style="margin:10px 0 0"><button class="sm" id="llm-save" type="button">키 저장</button> <button class="ghost sm" id="llm-default" type="button">기본값으로 지정</button> <button class="ghost sm" id="llm-test" type="button">연결 테스트</button></p>
           <div id="llm-msg" style="font-size:12px;margin-top:6px" role="status"></div>
           <div class="muted" style="font-size:11px;margin-top:6px">키는 이 컴퓨터의 backend/.env 에만 저장되고 화면에 다시 나오지 않습니다. 칸을 비워 두면 그대로 둡니다.</div>
         </div>
@@ -232,9 +232,14 @@ function agentView(a, d) {
   }
   return h;
 }
-function coachBlock(isNew, role) {
-  return `<div class="coach" data-coach-box><div class="bar" style="margin:0;align-items:center"><button data-make type="button">프롬프트 만들기</button><button class="ghost" data-fb type="button">피드백 받기</button>
-      <span class="muted" style="font-size:12px">이름·초안 지침·에이전트 선택으로 지침을 쓰고(프롬프트 만들기), 점검 의견을 보고(피드백 받기), 마음에 들 때까지 반복하세요. 실제 모델 호출 · 한 번에 보통 몇 센트</span></div>
+function coachBlock() {
+  return `<div class="coach" data-coach-box><div class="bar" style="margin:0;align-items:center">
+      <button class="ghost" data-starter type="button">역할별 예시 지침</button><button class="ghost" data-preview type="button">무료 점검 · 미리보기</button>
+      <button data-make type="button">프롬프트 만들기</button><button class="ghost" data-fb type="button">피드백 받기</button>
+      <span class="muted" style="font-size:12px">AI 프롬프트 만들기와 피드백은 실제 모델을 호출합니다.</span></div>
+    <details><summary>기본 에이전트와 시험 비교</summary><div class="bar" style="align-items:center">
+      <select id="c-try-mode" aria-label="시험 비교 모드"><option value="fake">가짜 LLM (무료)</option><option value="hchat">실제 LLM (유료)</option></select>
+      <button class="ghost" data-trial type="button">같은 샘플로 비교</button></div><p class="muted">선택한 모델로 지침만 비교합니다. 웹 검색은 꺼져 있습니다.</p></details>
     <div id="c-out" class="cout"></div></div>`;
 }
 function agentFields(a) {
@@ -243,7 +248,7 @@ function agentFields(a) {
   return `<label>이름</label><input id="f-label" value="${esc(x.label)}" maxlength="30" placeholder="예: 면접관 시점">
     <div class="row">${roleSel}<div><label>모델 선택</label>${modelSelect('id="f-model"', x.model)}</div></div>
     <label>지침 (이 에이전트가 글을 읽고 무엇을 볼지 — 직접 쓰거나, 아래 버튼으로 AI 도움을 받으세요)</label><textarea id="f-guidance" style="min-height:140px" placeholder="예: 면접관이 되물을 만한 곳을 찾는다">${esc(x.guidance)}</textarea>
-    ${coachBlock(!a, a ? a.role : newRole)}`;
+    ${coachBlock()}`;
 }
 function createForm() {
   const web = tools.filter(t => t.for_custom);
@@ -298,9 +303,41 @@ async function consent() {  // a real call costs money: asked once
   if (!confirm('실제로 부르면 게이트웨이를 쓰고 비용이 듭니다 (호출 한 번에 보통 몇 센트). 한 번 동의하면 다시 묻지 않습니다. 실제로 부를까요?')) return false;
   store.set('coachConsent', 'yes'); return true;
 }
-const formState = () => ({label: ($('#f-label') || {}).value || '', guidance: ($('#f-guidance') || {}).value || '', tools: currentTools()});
 const formRole = () => { const r = $('#f-role'); if (r) return r.value; const a = agents.find(x => x.key === sel.key); return (a && a.role) || 'critic'; };
+const formState = () => ({label: ($('#f-label') || {}).value || '', guidance: ($('#f-guidance') || {}).value || '', tools: currentTools(), role: formRole()});
 let undoGuidance = '';
+async function previewAgent(btn, useStarter) {
+  const out = $('#c-out'), box = $('#f-guidance'), form = formState();
+  btn.disabled = true;
+  try {
+    const result = await call('POST', '/api/agent-registry/coach/preview', useStarter ? {...form, guidance: ''} : form);
+    if (!box.isConnected || box.value !== form.guidance) return;
+    if (useStarter) {
+      undoGuidance = form.guidance;
+      box.value = result.starter;
+      out.innerHTML = '<div class="box"><b>예시 지침을 넣었습니다</b><div class="actions"><button class="sm ghost" data-undo-make type="button">이전 지침으로 되돌리기</button></div></div>';
+    } else {
+      out.innerHTML = `${lintBox(result.lint)}<details open><summary>샘플 입력으로 만든 ${esc(ROLE[result.role])} 프롬프트</summary><pre>${esc(result.prompt)}</pre></details>`;
+    }
+  } catch (e) { out.innerHTML = `<div class="box bad">${esc(e.message)}</div>`; }
+  finally { btn.disabled = false; }
+}
+async function compareAgent(btn) {
+  const out = $('#c-out'), form = formState(), mode = $('#c-try-mode').value;
+  if (!form.guidance.trim()) { out.textContent = '시험할 지침을 먼저 적어 주세요.'; return; }
+  if (mode === 'hchat' && !confirm('샘플과 현재 지침으로 실제 LLM을 두 번 호출합니다. 합계 예산은 $0.20입니다. 계속할까요?')) return;
+  btn.disabled = true; out.textContent = '같은 입력으로 두 지침을 시험하는 중입니다…';
+  try {
+    const r = await call('POST', '/api/agent-registry/coach/compare', {...form, model: $('#f-model').value, mode, confirm_real: mode === 'hchat'});
+    out.innerHTML = `<details><summary>공통 샘플</summary><pre>${esc(r.sample)}\n\n${esc(r.evidence)}</pre></details>
+      ${mode === 'fake' ? '<p class="muted">가짜 LLM은 화면과 응답 형식을 확인하는 용도입니다.</p>' : ''}
+      <div class="row">${r.results.map(x => `<div class="box"><b>${x.variant === 'default' ? '기본 에이전트' : '내 지침'}</b>
+        ${x.score != null ? `<p>${esc(x.score)}점</p>` : ''}${x.warning ? `<p class="err">${esc(x.warning)}</p>` : ''}
+        ${x.criteria ? x.criteria.map(c => `<div>${esc(c.name)} · ${esc(c.score)}점 · ${esc(c.feedback)}</div>`).join('') : `<pre>${esc(x.text)}</pre>`}
+        <a href="/v2/history#${esc(x.run_id)}">실행 기록</a>${mode === 'hchat' ? ` · 추정 $${Number(x.cost_usd).toFixed(4)}` : ''}</div>`).join('')}</div>`;
+  } catch (err) { out.textContent = err.message; }
+  finally { btn.disabled = false; }
+}
 async function makePrompt(btn) {  // name + draft + chosen kind -> the coach writes the instruction into the box; the old text can be taken back
   const out = $('#c-out'), box = $('#f-guidance'), before = box.value, role = formRole();
   if (!$('#f-label').value.trim() && !before.trim()) { out.innerHTML = '<div class="box bad">이름이나 초안 지침을 먼저 적어 주세요.</div>'; return; }
@@ -379,6 +416,8 @@ $('#view').addEventListener('change', async e => {
 $('#view').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b || b.hasAttribute('data-more')) return;
   if (b.hasAttribute('data-cancel')) { creating = false; render(); return; }
+  if (b.hasAttribute('data-starter') || b.hasAttribute('data-preview')) { await previewAgent(b, b.hasAttribute('data-starter')); return; }
+  if (b.hasAttribute('data-trial')) { await compareAgent(b); return; }
   if (b.hasAttribute('data-make')) { makePrompt(b); return; }
   if (b.hasAttribute('data-fb')) { feedback(b); return; }
   if (b.hasAttribute('data-undo-make')) { $('#f-guidance').value = undoGuidance; $('#c-out').innerHTML = ''; toast('이전 지침으로 되돌렸습니다'); return; }
@@ -438,8 +477,9 @@ async function loadLLM() {
 function renderLLM() {
   const p = llmSt.providers[$('#llm-prov').value], on = $('#llm-prov').value === llmSt.active;
   $('#llm-active').className = 'pill ' + (llmSt.providers[llmSt.active].configured ? 'ok' : 'bad');
-  $('#llm-active').textContent = `사용 중: ${llmSt.providers[llmSt.active].label}${llmSt.providers[llmSt.active].configured ? '' : ' · 키 없음'}`;
-  $('#llm-note').textContent = p.note + (on ? '' : ' (아직 사용 중이 아님: 저장하면 이 제공자로 바뀝니다)');
+  $('#llm-active').textContent = `기본값 ${llmSt.providers[llmSt.active].label}${llmSt.providers[llmSt.active].configured ? '' : ' · 키 없음'}`;
+  $('#llm-note').textContent = p.note;
+  $('#llm-default').disabled = on || !p.configured;
   $('#llm-fields').innerHTML = p.fields.map(f => `<label for="llm-f-${f.name}">${esc(f.label)}${f.required ? ' *' : ''} ${f.set ? `<span class="pill ok">설정됨</span> <button class="ghost sm" type="button" data-clear="${esc(f.name)}">지우기</button>` : '<span class="pill">비어 있음</span>'}</label>
     <input id="llm-f-${f.name}" data-f="${esc(f.name)}" type="${f.secret ? 'password' : 'text'}" autocomplete="off" spellcheck="false" placeholder="${f.set ? '설정됨 — 바꾸려면 새 값을 입력' : ''}">`).join('');
   llmMsg(p.configured ? '' : `<span class="err">아직 필요한 값: ${esc(p.missing.join(', '))}</span>`);
@@ -449,10 +489,17 @@ $('#llm-save').onclick = async () => {
   const prov = $('#llm-prov').value, values = {};
   document.querySelectorAll('#llm-fields [data-f]').forEach(i => { if (i.value.trim()) values[i.dataset.f] = i.value.trim(); });
   try {
-    llmSt = await call('PUT', '/api/llm/credentials', {provider: prov, values});
+    llmSt = await call('PUT', '/api/llm/credentials', {provider: prov, values, activate: false});
     await loadLLM(); await load();
     const p = llmSt.providers[prov];
-    llmMsg(p.configured ? `<span class="okmsg">✓ ${esc(p.label)} 저장하고 사용 중입니다. 연결 테스트로 확인해 보세요.</span>` : `<span class="err">${esc(p.label)} 로 바꿨지만 아직 필요한 값이 없습니다: ${esc(p.missing.join(', '))}</span>`);
+    llmMsg(p.configured ? `<span class="okmsg">✓ ${esc(p.label)} 키를 저장했습니다.</span>` : `<span class="err">아직 필요한 값: ${esc(p.missing.join(', '))}</span>`);
+  } catch (e) { llmMsg(`<span class="err">✘ ${esc(e.message)}</span>`); }
+};
+$('#llm-default').onclick = async () => {
+  try {
+    llmSt = await call('PUT', '/api/llm/provider', {provider: $('#llm-prov').value});
+    await loadLLM(); await load();
+    llmMsg('기본 제공자를 변경했습니다.');
   } catch (e) { llmMsg(`<span class="err">✘ ${esc(e.message)}</span>`); }
 };
 $('#llm-fields').onclick = async e => {

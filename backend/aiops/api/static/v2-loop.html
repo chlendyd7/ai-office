@@ -180,6 +180,7 @@ h1{margin:0;font-family:var(--serif);font-weight:500;font-size:26px;letter-spaci
     <div class="two">
       <div class="fld"><label>통과 점수 (0~10)</label><input id="pass" type="number" min="0" max="10" step="0.1"></div>
       <div class="fld"><label>문항 하나의 라운드 상한</label><input id="maxr" type="number" min="1" step="1"></div>
+      <div class="fld"><label for="stall">정체 허용 라운드 (0은 끄기)</label><input id="stall" type="number" min="0" max="30" step="1"></div>
     </div>
     <div class="fld"><label>리뷰어 최저 점수 (0~10, 0이면 끔)</label><input id="minscore" type="number" min="0" max="10" step="0.1">
       <div class="hint2">평균이 통과 점수를 넘어도, 어느 리뷰어든 자기 총점이 이 점수보다 낮으면 통과하지 못합니다. 리뷰어를 여러 명 둘 때 한 명의 낮은 점수가 평균에 묻히는 것을 막습니다.</div></div>
@@ -212,7 +213,7 @@ const slot=()=>Math.max(steps.indexOf("review"),0);      // 기본 자리: 리�
 const MAX_CRITS=8, MAX_REVIEWERS=4;
 let reviewers=[], minScore=0;   // 추가 리뷰어 {id,label,model} (기본 리뷰어는 따로 있음), 리뷰어 최저 점수
 /* 리뷰어가 평가하는 항목과 통과 기준, 그리고 작성자·리뷰어가 쓰는 프롬프트. 기본 평가 기준은 서버가 줌(코드 한 곳에만 있도록) */
-let rubric=[], rubricDefault=[], passScore=8, maxRounds=5, promptW="", promptR="", modelW="", modelR="", modelW0="", modelR0="";   // modelW0/R0: what the project had, so an untouched model is not pinned by a save
+let rubric=[], rubricDefault=[], passScore=8, maxRounds=5, stagnationRounds=2, promptW="", promptR="", modelW="", modelR="", modelW0="", modelR0="";   // modelW0/R0: what the project had, so an untouched model is not pinned by a save
 let libNames=new Set(), libLoaded=false;   // 프롬프트 라이브러리에 있는 이름(과 이름@버전)
 const critOf=c=>({name:String(c.name||""),weight:Number(c.weight??1),description:String(c.description||"")});
 const critNorm=list=>list.map(c=>({name:c.name.trim(),weight:Number(c.weight),description:(c.description||"").trim()}));
@@ -222,7 +223,7 @@ function payload(){
   const same=JSON.stringify(critNorm(rubric))===JSON.stringify(critNorm(rubricDefault));   // 기본 그대로면 저장하지 않음(null = 내장 기준)
   return {loop:steps.slice(), loop_agents:used.map(id=>({...agents[id]})),
           reviewers:reviewers.map(r=>({id:r.id,label:r.label.trim(),model:r.model.trim()})), reviewer_min_score:Number(minScore||0),
-          rubric:same?null:critNorm(rubric), pass_score:Number(passScore), max_rounds:Number(maxRounds), prompt_writer:promptW.trim(), prompt_reviewer:promptR.trim(),
+          rubric:same?null:critNorm(rubric), pass_score:Number(passScore), max_rounds:Number(maxRounds), stagnation_rounds:Number(stagnationRounds), prompt_writer:promptW.trim(), prompt_reviewer:promptR.trim(),
           ...(modelW.trim()&&modelW.trim()!==modelW0?{model_writer:modelW.trim()}:{}), ...(modelR.trim()&&modelR.trim()!==modelR0?{model_reviewer:modelR.trim()}:{})};
 }
 const snapshot=()=>JSON.stringify(payload());
@@ -249,6 +250,7 @@ function problems(){
   if(rubric.some(c=>(c.description||"").length>300)) p.push("평가 항목의 설명은 300자까지입니다.");
   if(!(Number(passScore)>=0&&Number(passScore)<=10)||passScore==="") p.push("통과 점수는 0~10 사이여야 합니다.");
   if(!(Number.isInteger(Number(maxRounds))&&Number(maxRounds)>=1)||maxRounds==="") p.push("라운드 상한은 1 이상의 정수여야 합니다.");
+  if(stagnationRounds===""||!Number.isInteger(Number(stagnationRounds))||Number(stagnationRounds)<0||Number(stagnationRounds)>30) p.push("정체 허용 라운드는 0~30 사이의 정수여야 합니다.");
   if(reviewers.length>MAX_REVIEWERS) p.push(`추가 리뷰어는 최대 ${MAX_REVIEWERS}명입니다.`);
   if(reviewers.some(r=>!r.label.trim()||r.label.trim().length>30)) p.push("리뷰어 이름은 1~30자로 적어 주세요.");
   if(!(Number(minScore||0)>=0&&Number(minScore||0)<=10)) p.push("리뷰어 최저 점수는 0~10 사이여야 합니다.");
@@ -386,6 +388,7 @@ $("#addrev").addEventListener("click",()=>{reviewers.push({id:newId(),label:"",m
 $("#minscore").addEventListener("input",e=>{minScore=e.target.value; meta()});
 $("#pass").addEventListener("input",e=>{passScore=e.target.value; meta()});
 $("#maxr").addEventListener("input",e=>{maxRounds=e.target.value; meta()});
+$("#stall").addEventListener("input",e=>{stagnationRounds=e.target.value; meta()});
 $("#pw").addEventListener("input",e=>{promptW=e.target.value; meta()});
 $("#mw").addEventListener("input",e=>{modelW=e.target.value; meta()});
 $("#mr").addEventListener("input",e=>{modelR=e.target.value; meta()});
@@ -434,10 +437,10 @@ function load(view){
   steps=Array.isArray(st.loop)&&st.loop.length?st.loop.slice():["write","review"];
   agents={}; (st.loop_agents||[]).forEach(a=>{agents[a.id]={id:a.id,label:a.label||"",guidance:a.guidance||"",model:a.model||"claude-haiku-4-5",tools:a.tools||[],reads_review:!!a.reads_review}});
   rubric=(Array.isArray(st.rubric)&&st.rubric.length?st.rubric:rubricDefault).map(critOf);
-  passScore=st.pass_score??8; maxRounds=st.max_rounds??5; promptW=st.prompt_writer||""; promptR=st.prompt_reviewer||"";
+  passScore=st.pass_score??8; maxRounds=st.max_rounds??5; stagnationRounds=st.stagnation_rounds??2; promptW=st.prompt_writer||""; promptR=st.prompt_reviewer||"";
   modelW=modelW0=st.model_writer||""; modelR=modelR0=st.model_reviewer||"";
   reviewers=(st.reviewers||[]).map(r=>({id:r.id,label:r.label||"",model:r.model||""})); minScore=st.reviewer_min_score||0;
-  $("#pass").value=passScore; $("#maxr").value=maxRounds; $("#pw").value=promptW; $("#pr").value=promptR; $("#mw").value=modelW; $("#mr").value=modelR; $("#minscore").value=minScore;
+  $("#pass").value=passScore; $("#maxr").value=maxRounds; $("#stall").value=stagnationRounds; $("#pw").value=promptW; $("#pr").value=promptR; $("#mw").value=modelW; $("#mr").value=modelR; $("#minscore").value=minScore;
   saved=snapshot(); renderRevs(); renderCrits();
   if(!selInit){   // first load: open the agent the board sent us to (?agent=w|r|c|g|h|a:<id>), else the writer
     selInit=true; const q=new URLSearchParams(location.search).get("agent")||"";

@@ -28,9 +28,9 @@ from typing import Callable
 
 from . import agentcoach as coach_mod, customstep, dart as dart_mod, linkread as linkread_mod, tools as tools_mod
 from .chats import DEFAULT_TITLE, MODES, Chats
-from .config import Criterion, LLMConfig, RunConfig
+from .config import Criterion, RunConfig
 from .metered import BudgetExceeded, MeteredLLM
-from .research import ResearchError, research, single_model_pricing
+from .research import ResearchError, research, single_model_config
 from .store import RunStore
 from .summary import summarize
 
@@ -318,7 +318,7 @@ class Chat:
         user = self.chats.add_message(chat["id"], "user", text)
         self.chats.update(chat["id"], title=" ".join(text.split())[:30] if first and chat["title"] == DEFAULT_TITLE else None, mode=mode, model=model)
         cfg = RunConfig(workflow="chat", rubric=[Criterion(name="-")], budget_usd=CHAT_BUDGET_USD,
-                        llm=LLMConfig(mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=120, max_retries=1), **single_model_pricing(model, self.prices))
+                        **single_model_config(self.prices, mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=120, max_retries=1))
         run_id = self.store.new_run_id()
         self.store.append(run_id, "run_started", run_id=run_id, workflow="chat", config=cfg.model_dump(), parent=None, chat_id=chat["id"], input={"chat_id": chat["id"], "chars": len(text)})
         link = {"chat_id": chat["id"]}

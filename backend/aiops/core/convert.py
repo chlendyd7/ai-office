@@ -11,10 +11,10 @@ import base64
 import io
 import re
 
-from .config import Criterion, LLMConfig, Pricing, RunConfig
+from .config import Criterion, Pricing, RunConfig
 from .extract import bad_pages, check_length, ok_text
 from .metered import BudgetExceeded, MeteredLLM
-from .research import single_model_pricing
+from .research import single_model_config
 from .store import RunStore
 from .summary import summarize
 
@@ -43,7 +43,8 @@ def estimate_max_usd(kind: str, n_pages: int, model: str, prices: dict[str, dict
     """Worst case, the same way the budget guard counts it (not a prediction)."""
     p = prices.get(model) or {"in_per_1k": 0.003, "out_per_1k": 0.015}  # the default estimate when a price is not verified
     per_page = PAGE_TOKENS_WORST if kind == "pdf" else IMAGE_TOKENS_WORST
-    return round(n_pages * per_page / 1000 * p["in_per_1k"] + min(8000, OUT_TOKENS_PER_PAGE * n_pages + 500) / 1000 * p["out_per_1k"], 4)
+    input_tokens = n_pages * per_page + len(PROMPT.format(k=n_pages)) // 2
+    return round(input_tokens / 1000 * p["in_per_1k"] + min(8000, OUT_TOKENS_PER_PAGE * n_pages + 500) / 1000 * p["out_per_1k"], 4)
 
 
 def subset_pdf(data: bytes, page_numbers: list[int]) -> bytes:
@@ -91,8 +92,7 @@ def convert(*, store: RunStore, llm_factory, prices: dict[str, dict], filename: 
         payload, media_type, a_kind, est = data, analysis["media_type"], "image", k * IMAGE_TOKENS_WORST
     cfg = RunConfig(
         workflow="convert", rubric=[Criterion(name="-")], budget_usd=max_cost_usd,
-        llm=LLMConfig(mode=mode, model=model, max_tokens=min(8000, OUT_TOKENS_PER_PAGE * k + 500), timeout_s=180, max_retries=1),
-        **single_model_pricing(model, prices),
+        **single_model_config(prices, mode=mode, model=model, max_tokens=min(8000, OUT_TOKENS_PER_PAGE * k + 500), timeout_s=180, max_retries=1),
     )
     run_id = store.new_run_id()
     store.append(run_id, "run_started", run_id=run_id, workflow="convert", config=cfg.model_dump(), parent=None,

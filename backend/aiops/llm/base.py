@@ -19,6 +19,12 @@ class LLMResult:
     sources: list[dict] | None = None  # [{"url", "title", "page_age"}] from the search results themselves
     segments: list[dict] | None = None  # the answer in pieces: [{"text", "cites": [url, ...]}] (cites = the sources the gateway attached to that piece)
     snippets: list[dict] | None = None  # [{"url", "title", "text"}]: the passages the gateway cited, verbatim from the retrieved pages (only for pages that came back)
+    usage_details: dict[str, int] | None = None  # optional token categories already included in tokens_in/tokens_out
+
+
+def token_details(**counts: object) -> dict[str, int]:
+    """Keep valid counts the provider returned, including an explicit zero."""
+    return {name: value for name, value in counts.items() if type(value) is int and value >= 0}
 
 
 class LLMClient(Protocol):

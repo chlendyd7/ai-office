@@ -14,7 +14,7 @@ from html import escape as _e
 
 STATE = {"todo": "작성 전", "running": "작성 중", "waiting": "승인 대기", "approved": "승인됨", "failed": "실패", "rejected": "반려됨"}
 OUTCOME = {"done": "완료", "skipped": "건너뜀", "failed": "실패", "stopped": "중지", "running": "진행 중", "off": "꺼짐"}
-STOP = {"passed": "기준 점수를 통과했습니다", "max_rounds": "라운드 상한에 도달했습니다 (기준 미달)", "stopped": "사람이 멈췄습니다 (그때까지의 글이 남아 있습니다)", "budget_exceeded": "예산 한도에 도달해 중단했습니다", "step": "라운드마다 확인하는 모드입니다"}
+STOP = {"passed": "기준 점수를 통과했습니다", "max_rounds": "라운드 상한에 도달했습니다 (기준 미달)", "stagnation": "점수 개선이 정체되어 가장 나은 초안을 남겼습니다", "stopped": "사람이 멈췄습니다 (그때까지의 글이 남아 있습니다)", "budget_exceeded": "예산 한도에 도달해 중단했습니다", "step": "라운드마다 확인하는 모드입니다"}
 MODE = {"fake": "시험(가짜 LLM, 무료)", "hchat": "실제 게이트웨이"}
 
 CSS = """

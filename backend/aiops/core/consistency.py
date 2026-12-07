@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import hashlib
 
-from .config import Criterion, LLMConfig, RunConfig
+from .config import Criterion, RunConfig
 from .jsonx import extract_json
 from .metered import BudgetExceeded, MeteredLLM
-from .research import guidance_block, single_model_pricing
+from .research import guidance_block, single_model_config
 from .store import RunStore
 from .summary import summarize
 
@@ -99,7 +99,7 @@ def check(*, store: RunStore, llm_factory, prices: dict[str, dict], answers: lis
     if len(answers) < 2:
         raise ConsistencyError("비교할 답변이 두 개 이상 있어야 합니다")
     cfg = RunConfig(workflow="consistency", rubric=[Criterion(name="-")], budget_usd=budget_usd,
-                    llm=LLMConfig(mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=180, max_retries=1), **single_model_pricing(model, prices))
+                    **single_model_config(prices, mode=mode, model=model, max_tokens=MAX_TOKENS, timeout_s=180, max_retries=1))
     run_id = store.new_run_id()
     inputs = inputs_of(answers)
     store.append(run_id, "run_started", run_id=run_id, workflow="consistency", config=cfg.model_dump(), parent=None, **(link or {}), input={"answers": inputs})

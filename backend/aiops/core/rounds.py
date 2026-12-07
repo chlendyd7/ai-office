@@ -52,14 +52,24 @@ def history(events: list[dict]) -> list[dict]:
             r["human"], comment = comment, ""
         elif t == "loop_agent":
             rounds.setdefault(e["round"], {"round": e["round"]}).setdefault("notes", []).append({"id": e["id"], "label": e["label"], "note": e["note"]})
+        elif t == "revision_plan":
+            rounds.setdefault(e["round"], {"round": e["round"]})["revision"] = {
+                "basis_round": e["basis_round"], "strategy": e["strategy"], "focus": [_fix(c) for c in e["focus"]],
+            }
         elif t == "score":
             r = rounds.setdefault(e["round"], {"round": e["round"]})
             r.update(score=e["total"], passed=e["passed"], blocked_by=e.get("blocked_by", []), criteria=e["criteria"], checks=e.get("checks"))
+            if e.get("reused_from_round"):
+                r["reused_from_round"] = e["reused_from_round"]
     out, prev = [], None
     for n in sorted(rounds):
         r = rounds[n]
+        revision = r.get("revision")
+        basis = rounds.get(revision["basis_round"], prev) if revision else prev
         draft = r.get("draft", "")
         checks = r.get("checks") or {}
+        blocks = basis.get("blocked_by", []) if basis else []
+        fixes = sorted((_fix(c) for c in basis.get("criteria", [])), key=lambda c: c["score"]) if basis else []
         out.append({
             "round": n,
             "adopted": n == adopted,
@@ -69,13 +79,15 @@ def history(events: list[dict]) -> list[dict]:
             "passed": r.get("passed", False),
             "blocked_by": [{"key": k, "label": BLOCKS.get(k, k)} for k in r.get("blocked_by", [])],
             "criteria": [_fix(c) for c in r.get("criteria", [])],
-            "fixes": sorted((_fix(c) for c in prev["criteria"]), key=lambda c: c["score"]) if prev else [],
-            "prev_blocked": [BLOCKS.get(k, k) for k in prev["blocked_by"]] if prev else [],
+            "fixes": revision["focus"] if revision else fixes,
+            "prev_blocked": [BLOCKS.get(k, k) for k in blocks],
             "human": r.get("human", ""),
             "notes": r.get("notes", []),
-            "change": diff(prev["draft"], draft) if prev and prev["draft"] else None,
+            "change": diff(basis["draft"], draft) if basis and basis.get("draft") else None,
+            **({"revision": revision} if revision else {}),
+            **({"reused_from_round": r["reused_from_round"]} if r.get("reused_from_round") else {}),
         })
-        prev = {"criteria": r.get("criteria", []), "blocked_by": r.get("blocked_by", []), "draft": draft}
+        prev = r
     keep = next((r for r in out if r["adopted"]), out[-1] if out else None)  # the draft that was handed over (the newest until the loop has handed one over)
     final = keep["draft"] if keep else ""
     for r in out:  # every other draft against it: what was dropped (del) and what is new (add)

@@ -62,7 +62,7 @@ class Scripted:
         self.calls.append({"purpose": purpose, "prompt": prompt, "attachments": attachments, "meta": meta})
         if self.fail:
             raise self.fail
-        return LLMResult(self.text, *self.tokens, model=HAIKU, stop_reason=self.stop_reason)
+        return LLMResult(self.text, *self.tokens, model=self.model, stop_reason=self.stop_reason)
 
 
 def make(tmp_path, client):
@@ -121,6 +121,20 @@ def test_a_scanned_pdf_is_only_reported_nothing_is_called_or_stored(tmp_path):
     assert r["can_skip"] is False and r["model"] == HAIKU
     assert r["max_usd"] == pytest.approx(1 * 3.0 * 0.001 + 2.0 * 0.005, abs=1e-4)  # 3k input + 2k output tokens at the verified haiku price
     assert client.calls == [] and c.get("/api/library/resources").json() == [] and convert_runs(eng) == []
+
+
+def test_swapped_model_sets_the_conversion_estimate_cap_and_accounting(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    client = Scripted("=== 쪽 1 ===\n스캔 문서 내용")
+    client.model = "gpt-5-mini"
+    c, _ = make(tmp_path, client)
+    r = upload(c, "scan.pdf", SCAN).json()
+    assert r["model"] == "gpt-5-mini" and r["max_usd"] == pytest.approx(0.0048)
+    assert upload(c, "scan.pdf", SCAN, on_bad_pages="llm", max_cost_usd=0.004).status_code == 400
+    assert client.calls == []
+    r = upload(c, "scan.pdf", SCAN, on_bad_pages="llm", max_cost_usd=0.006)
+    assert r.status_code == 200
+    assert r.json()["cost_usd"] == pytest.approx(0.00085)
 
 
 # ---- converting ----

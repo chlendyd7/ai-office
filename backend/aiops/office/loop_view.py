@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from ..core.rounds import BLOCKS
 from ..core.summary import summarize
 
-STOP_LABEL = {"passed": "통과", "max_rounds": "상한 도달", "stopped": "사람이 멈춤", "budget_exceeded": "예산 소진", "step": "라운드 끝"}
+STOP_LABEL = {"passed": "통과", "max_rounds": "상한 도달", "stagnation": "점수 개선 정체", "stopped": "사람이 멈춤", "budget_exceeded": "예산 소진", "step": "라운드 끝"}
 QUESTION_CUT = 40  # the Office cuts a question the same way
 
 
@@ -144,6 +144,8 @@ def loop_view(events: list[dict], now: datetime | None = None) -> dict:
             r.update(score=e["total"], passed=e["passed"], blocked_by=[BLOCKS.get(k, k) for k in e.get("blocked_by", [])],
                      criteria=[{"name": c["name"], "score": c["score"]} for c in e["criteria"]],
                      reviewers=[{"id": x["id"], "label": x["label"], "total": x["total"]} for x in e.get("reviewers") or []])  # each reviewer's own total (no wording)
+            if e.get("reused_from_round"):
+                r["reused_from_round"] = e["reused_from_round"]
             rev_open.clear()
             last_score_at = i
         elif t == "error":
@@ -177,7 +179,9 @@ def loop_view(events: list[dict], now: datetime | None = None) -> dict:
         nodes["w"] = _node("run", "다음 라운드 준비")
     if wrote:
         nodes["w"] = _node("done", "완료")
-    if reviewed:
+    if r.get("reused_from_round"):
+        nodes["r"] = _node("done", f"R{r['reused_from_round']} 리뷰 재사용")
+    elif reviewed:
         nodes["r"] = _node("done", "완료")
     for e in calls:  # a loop agent that has spoken in this round
         if e["purpose"] == "critic" and _node_of(e) in nodes:

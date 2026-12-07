@@ -12,7 +12,7 @@ from ..core import qplan as qplan_mod
 from ..core.research import SEARCH_TOOL
 from ..core.jsonx import extract_json
 from ..core.metered import BudgetExceeded
-from .base import BUDGET_EXCEEDED, MAX_ROUNDS, PASSED, STEP, STOPPED, PassContext, check_template, clean_fields, count_chars, render
+from .base import BUDGET_EXCEEDED, MAX_ROUNDS, PASSED, STAGNATION, STEP, STOPPED, PassContext, check_template, clean_fields, count_chars, render
 
 DEFAULT_RUBRIC = [
     {"name": "직무적합성", "weight": 0.30, "description": "지원 직무에 필요한 역량·경험과 직접 연결되는가"},
@@ -36,6 +36,11 @@ class _S(TypedDict):
     best_draft: str
     best_total: float
     best_ok: bool  # no code-measured block (facts / length / minimum score)
+    best_feedback: str
+    best_focus: list[dict]
+    stalled: int
+    reused_from_round: int | None
+    revision: dict
 
 
 def _limit(inp: dict) -> int | None:
@@ -86,7 +91,12 @@ REVIEWER_TEMPLATE = (
 )
 # Fixed in code: the code-measured length line, and the JSON shape the parser depends on.
 REVIEWER_FORMAT = '출력 형식: {"criteria":[{"name":"항목명","score":0-10,"feedback":"..."}]}'
-REVIEWER_FIXED = "(코드가 측정한 [실제 글자 수] 줄이 자동으로 붙음)\n" + REVIEWER_FORMAT
+REVIEWER_ANCHORS = (
+    "[채점 기준점] 루브릭의 항목별 명시 규칙을 먼저 적용하세요. 그 안에서 0점은 충족 근거가 없음, 5점은 일부만 충족, "
+    "8점은 중요한 요구를 충족, 10점은 요구를 모두 충족하고 뚜렷한 약점이 없음으로 판단하세요. "
+    "감점 의견에는 문제가 드러나는 문장이나 빠진 요구를 짚고, 제공된 자료로 할 수 있는 수정 한 가지를 적으세요.\n"
+)
+REVIEWER_FIXED = "(코드가 측정한 [실제 글자 수] 줄이 자동으로 붙음)\n" + REVIEWER_ANCHORS + REVIEWER_FORMAT
 
 # A run started from a project question also carries the company, the job description, the user's verified material (passages) and
 # the question's guidance. The writer may use only that material; a code check (core/factcheck) looks for invented figures and terms.
@@ -232,7 +242,7 @@ def _reviewer_prompt(inp: dict, draft: str, rubric, template: str | None = None,
     rb = "\n".join(f"- {c.name} (가중치 {c.weight}): {c.description}" for c in rubric)
     values = {"job": inp.get("job", ""), "question": inp.get("question", ""), "rubric": rb, "draft": draft, **_context_values(inp)}
     return (render(template or (REVIEWER_TEMPLATE_EV if grounded else REVIEWER_TEMPLATE), values).rstrip("\n") + "\n"
-            + (BRIEF_NOTE_REVIEWER if grounded and _has_brief(inp) else "") + qplan_mod.reviewer_block(inp.get("plan")) + _style("reviewer", inp) + _length_note(inp, draft) + extra_note + REVIEWER_FORMAT)
+            + (BRIEF_NOTE_REVIEWER if grounded and _has_brief(inp) else "") + qplan_mod.reviewer_block(inp.get("plan")) + _style("reviewer", inp) + _length_note(inp, draft) + extra_note + REVIEWER_ANCHORS + REVIEWER_FORMAT)
 
 
 def _allowed_texts(inp: dict, human_comments: list[str]) -> list[str]:
@@ -272,6 +282,26 @@ def _reviewer_feedback(criteria: list[dict]) -> str:
     return "\n".join(f"- {c['name']} ({c['score']}): {c['feedback']}" for c in criteria)
 
 
+def _focus(criteria: list[dict], pass_score: float) -> list[dict]:
+    weak = (c for c in criteria if c["score"] < pass_score)
+    return sorted(weak, key=lambda c: (-c["weight"] * (pass_score - c["score"]), c["score"]))[:2]
+
+
+def _revision_feedback(plan: dict, feedback: str) -> str:
+    if not plan:
+        return feedback
+    strategy = {
+        "targeted": "효과가 있었던 문장은 유지하고 지적받은 부분만 고치세요.",
+        "rebase": "직전 수정에서 개선되지 않아 더 나은 초안으로 돌아왔습니다. 그 초안의 강점을 유지하고 다른 방식으로 약점을 고치세요.",
+        "change_approach": "점수가 개선되지 않았습니다. 표현만 바꾸지 말고 문항에 답하는 방식이나 기존 근거를 배치하는 순서를 바꿔 보세요.",
+    }[plan["strategy"]]
+    focus = ", ".join(c["name"] for c in plan["focus"])
+    priorities = f" 우선 개선할 평가 항목: {focus}. 다른 항목의 피드백은 참고로 삼고 이미 충족한 부분은 유지하세요." if focus else ""
+    reused = plan.get("reused_from_round")
+    repeat = f" 직전 작성 결과가 R{reused}의 글과 같았습니다. 결론을 여는 문장이나 근거를 배치하는 순서를 구체적으로 바꾸세요." if reused else ""
+    return f"[이번 수정 목표 · 기준 R{plan['basis_round']}]\n{strategy}{repeat} 코드 검사 지적이 있으면 먼저 해결하세요.{priorities}\n\n{feedback}"
+
+
 def _latest_draft(events: list[dict], inp: dict) -> str:
     """The draft a pass starts from: whichever came last, a write or the draft a pass handed over (which may be an earlier round's) — the one a person saw."""
     last = next((e for e in reversed(events) if e["type"] == "artifact" or (e["type"] == "llm_call" and e["purpose"] == "write")), None)
@@ -287,7 +317,8 @@ def _opening_feedback(ctx: PassContext) -> str:
     last_stop = next((e["reason"] for e in reversed(ctx.events) if e["type"] == "loop_stopped"), None)
     last_score = next((e for e in reversed(ctx.events) if e["type"] == "score"), None)
     if last_stop == STEP and last_score:
-        parts = [_reviewer_feedback(last_score["criteria"])]
+        plan = {"basis_round": last_score["round"], "strategy": "targeted", "focus": _focus(last_score["criteria"], ctx.cfg.pass_score)}
+        parts = [_revision_feedback(plan, _reviewer_feedback(last_score["criteria"]))]
         if human:
             parts.append(f"[사람 피드백] {human}")
         return "\n".join(parts)
@@ -321,7 +352,6 @@ class CoverLetter:
     def run_pass(self, ctx: PassContext) -> str:
         cfg, llm, inp = ctx.cfg, ctx.llm, ctx.input
         calls = [e for e in ctx.events if e["type"] == "llm_call"]
-        writes = [e for e in calls if e["purpose"] == "write"]
         init: _S = {
             "round": max((e["round"] for e in calls), default=0),  # numbering continues across human revisions
             "in_pass": 0,
@@ -332,51 +362,72 @@ class CoverLetter:
             "passed": False,
             "stop_reason": "",
             "best_round": 0, "best_draft": "", "best_total": 0.0, "best_ok": False,
+            "best_feedback": "", "best_focus": [], "stalled": 0, "reused_from_round": None, "revision": {},
         }
 
         grounded = _grounded(inp)
+        use_best = cfg.revision_strategy == "best"
+        reuse_reviews = use_best and (cfg.reuse_unchanged_reviews if cfg.reuse_unchanged_reviews is not None else cfg.llm.mode == "hchat")
+        reviewed: dict[str, tuple[int, list[dict]]] = {}  # local to this pass: human feedback can change the facts allowed in the next pass
         allowed = _allowed_texts(inp, [e["comment"] for e in ctx.events if e["type"] == "gate_decision" and e.get("comment")] + ([ctx.feedback] if ctx.feedback else []))
+
+        def stagnated(s: _S) -> bool:
+            return use_best and not cfg.step_mode and 0 < cfg.stagnation_rounds <= s["stalled"]
 
         def write(s: _S) -> dict:
             r = s["round"] + 1
+            feedback = _revision_feedback(s["revision"], s["feedback"]) + s["extra"]
             try:
                 text = llm.complete(
                     agent="writer",
                     purpose="write",
                     round=r,
-                    prompt=_writer_prompt(inp, s["draft"], (s["feedback"] + s["extra"]) if s["extra"] else s["feedback"], cfg.prompts.get("writer")),
-                    meta={"original": inp.get("draft", ""), "feedback": s["feedback"] + s["extra"], "round": r, "grounded": grounded,
+                    prompt=_writer_prompt(inp, s["draft"], feedback, cfg.prompts.get("writer")),
+                    meta={"original": inp.get("draft", ""), "feedback": feedback, "round": r, "grounded": grounded,
                           "evidence_head": inp["evidence"][0]["text"] if grounded else ""},
                 )
             except BudgetExceeded:  # refused before sending: nothing was spent
                 return {"stop_reason": BUDGET_EXCEEDED}
+            if s["revision"]:
+                ctx.emit("revision_plan", round=r, **s["revision"])
             out = {"round": r, "in_pass": s["in_pass"] + 1, "draft": text, "extra": ""}
             if llm.over_budget():
                 out["stop_reason"] = BUDGET_EXCEEDED
             return out
 
-        def review(s: _S) -> dict:
-            found = find_unsupported(s["draft"], allowed) if grounded else {"numbers": [], "terms": []}  # code, not a model
-            invented = bool(found["numbers"] or found["terms"])
-            prompt = _reviewer_prompt(inp, s["draft"], cfg.rubric, cfg.prompts.get("reviewer"), f"[코드 검사] {describe(found)}\n" if invented else "")
-            who = [("reviewer", "main", "리뷰어")] + [(f"reviewer:{r.id}", r.id, r.label) for r in cfg.reviewers]  # (agent name, id, label): the main one, then the extra ones
+        def ask_reviewers(s: _S, prompt: str) -> list[dict]:
+            who = [("reviewer", "main", "리뷰어")] + [(f"reviewer:{r.id}", r.id, r.label) for r in cfg.reviewers]
 
             def ask(agent: str, rid: str) -> list[dict]:
                 raw = llm.complete(agent=agent, purpose="review", round=s["round"], prompt=prompt,
                                    meta={"rubric": [c.name for c in cfg.rubric], "review_index": s["review_idx"], "round": s["round"], **({"reviewer": rid} if rid != "main" else {})})
                 return _parse_review(raw, cfg.rubric)
 
-            try:
-                if len(who) == 1:
-                    answers = [ask(who[0][0], who[0][1])]
-                else:  # all reviewers read the same draft at the same time; the pool ends only when every one has answered or failed
-                    with ThreadPoolExecutor(max_workers=len(who)) as pool:
-                        futures = [pool.submit(ask, agent, rid) for agent, rid, _ in who]
-                    answers = [f.result() for f in futures]
-            except BudgetExceeded:
-                return {"stop_reason": BUDGET_EXCEEDED, "passed": False}
-            per = [{"id": rid, "label": label, "criteria": crit, "total": _total(crit)} for (_, rid, label), crit in zip(who, answers)]
-            criteria = answers[0] if len(per) == 1 else _combine(cfg.rubric, per)
+            if len(who) == 1:
+                answers = [ask(who[0][0], who[0][1])]
+            else:
+                with ThreadPoolExecutor(max_workers=len(who)) as pool:
+                    futures = [pool.submit(ask, agent, rid) for agent, rid, _ in who]
+                answers = [f.result() for f in futures]
+            return [{"id": rid, "label": label, "criteria": crit, "total": _total(crit)} for (_, rid, label), crit in zip(who, answers)]
+
+        def review(s: _S) -> dict:
+            draft = s["draft"]
+            found = find_unsupported(draft, allowed) if grounded else {"numbers": [], "terms": []}
+            invented = bool(found["numbers"] or found["terms"])
+            previous = reviewed.get(draft)
+            if previous:
+                reused_from, per = previous
+            else:
+                reused_from = None
+                prompt = _reviewer_prompt(inp, draft, cfg.rubric, cfg.prompts.get("reviewer"), f"[코드 검사] {describe(found)}\n" if invented else "")
+                try:
+                    per = ask_reviewers(s, prompt)
+                except BudgetExceeded:
+                    return {"stop_reason": BUDGET_EXCEEDED, "passed": False}
+                if reuse_reviews:
+                    reviewed[draft] = (s["round"], per)
+            criteria = per[0]["criteria"] if len(per) == 1 else _combine(cfg.rubric, per)
             total = _total(criteria)
             over = _over(inp, s["draft"])
             low = [p for p in per if cfg.min_score and p["total"] < cfg.min_score]  # the average may hide one reviewer who found the draft poor
@@ -385,6 +436,7 @@ class CoverLetter:
             passed = total >= cfg.pass_score and not blocked
             ctx.emit("score", round=s["round"], total=total, passed=passed, pass_score=cfg.pass_score, criteria=criteria, blocked_by=blocked,
                      checks={"facts": found, "chars": _count(inp, s["draft"]), "over": over} if (grounded or _limit(inp)) else None,
+                     **({"reused_from_round": reused_from} if reused_from else {}),
                      **({"reviewers": per, "min_score": cfg.min_score} if len(per) > 1 or cfg.min_score else {}))
             fb = _reviewer_feedback(criteria)
             if low:
@@ -393,11 +445,15 @@ class CoverLetter:
                 fb += f"\n- 분량: {_length_note(inp, s['draft']).strip()} 반드시 줄이세요."
             if invented:
                 fb += f"\n- 근거 검사: {describe(found)}"
-            out = {"feedback": fb, "passed": passed, "review_idx": s["review_idx"] + 1}
-            # scores wander from round to round (a reviewer is a sample, and the writer follows each complaint), so the pass keeps the best scored draft:
-            # one the code did not block first, then the higher score, then the later round
-            if not s["best_round"] or (not blocked, total, s["round"]) > (s["best_ok"], s["best_total"], s["best_round"]):
-                out.update(best_round=s["round"], best_draft=s["draft"], best_total=total, best_ok=not blocked)
+            rank = (not blocked, total)
+            best_rank = (s["best_ok"], s["best_total"])
+            improved = not s["best_round"] or rank > best_rank
+            out = {"feedback": fb, "passed": passed, "review_idx": s["review_idx"] + (reused_from is None), "reused_from_round": reused_from,
+                   "stalled": 0 if improved else s["stalled"] + 1}
+            # A draft that satisfies the checks takes priority. Equal scores keep the newer draft without resetting stagnation.
+            if improved or (rank == best_rank and reused_from is None):
+                out.update(best_round=s["round"], best_draft=s["draft"], best_total=total, best_ok=not blocked,
+                           best_feedback=fb, best_focus=_focus(criteria, cfg.pass_score))
             return out
 
         def decide(s: _S) -> dict:
@@ -411,8 +467,18 @@ class CoverLetter:
                 reason = BUDGET_EXCEEDED
             elif cfg.step_mode:  # the human decides after every round, so the per-pass round cap does not apply
                 reason = STEP
+            elif stagnated(s):
+                reason = STAGNATION
             elif s["in_pass"] >= cfg.max_rounds:
                 reason = MAX_ROUNDS
+            elif use_best:
+                rebase = s["best_round"] != s["round"] and (s["reused_from_round"] is None or s["best_draft"] != s["draft"])
+                revision = {"basis_round": s["best_round"], "previous_round": s["round"], "focus": s["best_focus"],
+                            "strategy": "rebase" if rebase else "change_approach" if s["stalled"] else "targeted"}
+                if s["reused_from_round"]:
+                    revision["reused_from_round"] = s["reused_from_round"]
+                return {"draft": s["best_draft"], "feedback": s["best_feedback"], "revision": revision,
+                        "extra": "" if rebase else s["extra"]}
             else:
                 reason = ""
             return {"stop_reason": reason}
@@ -446,14 +512,19 @@ class CoverLetter:
         g.add_edge(START, names[0])
         for cur, nxt in zip(names, names[1:] + ["decide"]):
             if cur.endswith("_review"):  # a draft that passed goes straight to the decision: no agent after the review is paid for it
-                g.add_conditional_edges(cur, (lambda n: lambda s: "decide" if s["passed"] or s["stop_reason"] else n)(nxt))
+                g.add_conditional_edges(cur, (lambda n: lambda s: "decide" if s["passed"] or s["stop_reason"] or stagnated(s) else n)(nxt))
             else:  # a refused or over-budget call ends the loop at once, wherever it is
                 g.add_conditional_edges(cur, (lambda n: lambda s: END if s["stop_reason"] else n)(nxt))
         g.add_conditional_edges("decide", lambda s: END if s["stop_reason"] else names[0])
-        final = g.compile().invoke(init)
+        final = g.compile().invoke(init, {"recursion_limit": (len(names) + 1) * (1 if cfg.step_mode else cfg.max_rounds) + 2})
 
         if final["best_round"]:  # a scored draft is handed over (the newest one may be worse, or was never scored: the budget or a stop came first)
             ctx.emit("artifact", name="cover_letter", content=final["best_draft"], round=final["best_round"], last_round=final["round"])
         else:
             ctx.emit("artifact", name="cover_letter", content=final["draft"], round=final["round"], last_round=final["round"])
         return final["stop_reason"]
+
+
+class CoverLetterEvaluation(CoverLetter):
+    name = "quality_eval"
+    requires_approval = False

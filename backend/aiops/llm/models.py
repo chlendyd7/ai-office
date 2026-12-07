@@ -40,3 +40,9 @@ def resolve(model: str, family: str, table: dict) -> str:
         raise ValueError(f"모델 {model!r} ({fam} 계열)은 이 제공자({family} 계열)로 부를 수 없고, 같은 급의 모델도 정해져 있지 않습니다. "
                          f"설정에서 {family} 계열 모델 이름으로 바꾸거나 pricing.json 의 tiers 에 추가하세요")
     return target
+
+
+def resolve_for_provider(model: str, provider: str, table: dict | None = None) -> str:
+    from ..core.llmproviders import provider_or_error
+
+    return resolve(model, provider_or_error(provider).family, load_table() if table is None else table)
