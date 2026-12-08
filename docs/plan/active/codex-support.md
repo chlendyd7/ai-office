@@ -1,7 +1,7 @@
 # 작업: Codex에서도 같은 규칙으로 일하게 (`AGENTS.md`)
 
 ```
-상태: 진행 전
+상태: 완료
 의존: []
 범위: AGENTS.md (새, 저장소 루트), backend/tests/test_agents_md.py (새)
 인터페이스 변경: 없음
