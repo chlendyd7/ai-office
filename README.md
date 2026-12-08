@@ -78,7 +78,7 @@ design/       목업
 |---|---|
 | [docs/features.md](docs/features.md) | 기능별 동작 규칙과 안전장치 상세 (라이브러리·채팅·발신함·프로젝트·연속 운영 …) |
 | [docs/project-notes.md](docs/project-notes.md) | 결정 로그, 사고, 교훈, 실측 수치 |
-| [docs/plan/plan-task-pipeline.md](docs/plan/plan-task-pipeline.md) | 마일스톤(M0~M6) 진행 상태 |
+| [docs/plan/roadmap.md](docs/plan/roadmap.md) | 작업 목록(레인·의존·범위)과 진행 상태 |
 | [docs/design/platform/design-task-schema.md](docs/design/platform/design-task-schema.md) | 데이터 구조 설계 |
 | [docs/design/](docs/design/) | 기능별 설계 (`agents` · `pipeline` · `platform` · `ui`) |
 | [CLAUDE.md](CLAUDE.md) | 작업 규칙 (테스트·커밋·비용) |

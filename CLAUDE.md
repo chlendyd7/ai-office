@@ -19,7 +19,7 @@
 |---|---|
 | `README.md` | 실행, 구조, 기능 |
 | `docs/project-notes.md` | 결정 로그, 사고, 교훈, 실측 수치. 겪은 즉시 추가 |
-| `docs/plan/plan-task-pipeline.md` | 마일스톤(M0~M6)과 진행 상태 |
+| `docs/plan/roadmap.md` | 작업 목록(레인·의존·범위)과 진행 상태. 끝난 마일스톤 M0~M10은 `docs/plan/completed/m0-m10-pipeline.md` |
 | `docs/design/platform/design-task-schema.md` | 데이터 구조 설계 (프로젝트·산출물·오피스) |
 | `docs/design/{pipeline,agents,ui,platform}/` | 설계 문서. pipeline=자소서 단계(M3~M15), agents=에이전트·채팅·프롬프트, ui=화면, platform=DB·LLM 제공자. 새 설계는 해당 폴더에 `design-*.md` |
 | `docs/plan/` | 계획·마일스톤·웨이브 |

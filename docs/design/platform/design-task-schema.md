@@ -1,6 +1,6 @@
 # 설계 초안 v2: 프로젝트·산출물 테이블 (오피스 확장 전제)
 
-상태: **확정 (2026-11-26)** — 마이그레이션 v2, `projects`·`deliverables`·`project_resources`, 오피스 선언, 고아 점검까지 구현됨 (M2a). 화면·API는 M2b. 계획은 `docs/plan/plan-task-pipeline.md`, 결정 이유는 `project-notes.md`에 쌓는다.
+상태: **확정 (2026-11-26)** — 마이그레이션 v2, `projects`·`deliverables`·`project_resources`, 오피스 선언, 고아 점검까지 구현됨 (M2a). 화면·API는 M2b. 계획은 `docs/plan/completed/m0-m10-pipeline.md`, 결정 이유는 `project-notes.md`에 쌓는다.
 v1(2026-11-26)은 `tasks`·`task_questions`처럼 이름과 열이 자소서에 묶여 있어서 폐기하고, 아래로 다시 설계한다.
 
 ## 왜 다시 설계했나
