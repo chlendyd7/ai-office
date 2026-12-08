@@ -1,7 +1,7 @@
 # 작업: 세션 토큰 사용량 측정 스크립트 (`scripts/session_usage.py`)
 
 ```
-상태: 진행 전
+상태: 완료
 의존: []
 범위: scripts/session_usage.py (새), backend/tests/test_session_usage.py (새), .gitignore (한 줄: /measurements/)
 인터페이스 변경: 없음
