@@ -37,15 +37,20 @@
 - 두 작업의 `범위`가 겹치거나 한쪽이 다른 쪽의 인터페이스를 바꾸면 **동시에 돌리지 않고 순서를 정한다.**
 - 동시에 돌리는 에이전트는 **2개로 시작**, 많아도 3~4개(검토가 병목이 됨).
 
-### 2. worktree (사용자 승인 후 만든다)
+### 2. worktree (기획자가 스크립트로 만든다)
 
 ```powershell
 cd C:\Users\WIA\Documents\GitHub\ai-office
-git worktree add ..\ai-office-wt\docs-by-feature -b wave2/docs-by-feature main
-git worktree add ..\ai-office-wt\inbox-a        -b wave2/inbox-a        main
+backend\.venv\Scripts\python.exe scripts\worktree.py new <작업명>      # 생성 + 점검 + VS Code 새 창
+backend\.venv\Scripts\python.exe scripts\worktree.py remove <작업명>   # 병합된 뒤 정리
 ```
 
-- 기준은 **지시서가 커밋된 `main`**. 위치는 저장소 옆 `ai-office-wt/`. `~/.claude-squad` 아래 `wia/*` worktree는 다른 도구의 것이므로 건드리지 않는다.
+- **규칙: 작업명 = `plan/active/<작업명>.md` 파일 이름, 브랜치 `work/<작업명>`, 폴더 `..\ai-office-wt\<작업명>`.** 에이전트 프롬프트는 항상 "`docs/plan/active/<작업명>.md`를 끝까지 읽고 그 문서의 '지시서'대로 작업하세요" 한 줄이다.
+- `new`가 만들기 전에 점검한다: 작업 문서가 **main에 커밋돼 있는지**(worktree는 커밋된 main에서 만들어지므로), 진행 중인 다른 작업과 **범위가 겹치는지**(겹치면 경고, 동시에 돌리지 않고 순서를 정한다).
+- 새 VS Code 창을 그 폴더로 연다(`code -n`). **세션은 반드시 그 창에서 띄운다** — 멀티루트 워크스페이스에서 띄우면 작업 폴더가 `main`이 되어 커밋이 `main`에 들어갈 수 있다.
+- `remove`는 main에 병합된 브랜치만 지운다(병합 전·커밋 안 된 변경이 있으면 `--force`). 옛 이름 브랜치는 `--branch wave2/...`.
+- 이 PC는 그룹 정책으로 `powershell` 하위 실행이 막혀 있어 스크립트는 파이썬으로 썼다.
+- 기준은 **지시서가 커밋된 `main`**. 위치는 저장소 옆 `ai-office-wt/`. `~/.claude-squad` 아래 `wia/*` worktree는 다른 도구의 것이므로 건드리지 않는다. 지금 있는 두 worktree(`wave2/docs-by-feature`, `wave2/inbox-a`)는 스크립트 이전에 만든 것이다.
 - `.venv`가 없으니 메인 폴더의 파이썬으로 worktree의 `backend/`에서 실행하고, `aiops.__file__`이 worktree 경로인지 확인. 서버·화면 시험은 포트를 나눈다(예: 8766), 임시 데이터 폴더, 회귀 스크립트는 한 번에 하나.
 
 ### 3. 모든 에이전트 공통 규칙 (CLAUDE.md의 요약)
