@@ -6,7 +6,7 @@ Environment (never stored in the repo or in run records):
   OPENAI_REASONING_EFFORT   optional - sent as reasoning.effort when set (only values the model accepts). A reasoning model spends its
                             `max_tokens` on thinking too; an answer cut off that way is reported as such, not as an empty text.
 
-What differs from the Claude clients (docs/design-llm-providers.md): the web search tool is OpenAI's `web_search`; it returns the addresses and
+What differs from the Claude clients (docs/design/platform/design-llm-providers.md): the web search tool is OpenAI's `web_search`; it returns the addresses and
 titles it cited but NOT the cited passage, so `snippets` stays empty (the code that makes a company brief from search passages then has none).
 """
 from __future__ import annotations

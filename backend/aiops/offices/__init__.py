@@ -1,6 +1,6 @@
 """Offices: one per domain (career now; code and planning later). The database stays domain-free: everything an office
 knows about its own work -- the fields of a project's brief, the kinds of deliverables and their specs, the stages of its
-pipeline -- is declared here, in code, and stored as JSON. See docs/design-task-schema.md.
+pipeline -- is declared here, in code, and stored as JSON. See docs/design/platform/design-task-schema.md.
 
 (Not to be confused with `aiops/office/`, the decision-maker screen's view code.)"""
 from __future__ import annotations

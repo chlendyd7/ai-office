@@ -29,7 +29,7 @@ def make_routed_llm(cfg: LLMConfig, factory):
 def make_llm(cfg: LLMConfig):
     if cfg.mode == "fake":
         return FakeLLM(cfg)
-    if cfg.mode == "hchat":  # "a real call"; which provider answers is cfg.provider (docs/design-llm-providers.md)
+    if cfg.mode == "hchat":  # "a real call"; which provider answers is cfg.provider (docs/design/platform/design-llm-providers.md)
         provider = cfg.provider or "hchat"
         if provider == "hchat":
             from .hchat import HChatClient  # imported lazily: fake mode must not need httpx/env

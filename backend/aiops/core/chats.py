@@ -1,4 +1,4 @@
-"""Chats: a conversation and its messages, kept in the database (docs/design-chat.md).
+"""Chats: a conversation and its messages, kept in the database (docs/design/agents/design-chat.md).
 
 A message is `user`, `assistant` (the model's answer, or the reason it could not answer) or `tool` (an agent the model called: the result is the text,
 which agent / what arguments / cost / run are in `meta`). Like projects there are no foreign keys: `delete` removes a chat and its messages in one

@@ -1,5 +1,5 @@
 """A chat turn: the model reads the conversation and the agents it may call, and either answers or calls one; the code runs the call and hands the
-result back (docs/design-chat.md). The same loop as MCP / function calling, written in the prompt because `LLMClient` is "one prompt in, text out":
+result back (docs/design/agents/design-chat.md). The same loop as MCP / function calling, written in the prompt because `LLMClient` is "one prompt in, text out":
 
     model:  {"call": {"agent": "dart", "args": {"company": "네이버"}}}      (a call: the reply ENDS with it; a line announcing it before is dropped)
     code:   runs the agent, stores its result as a `tool` message, asks the model again with the result in the conversation

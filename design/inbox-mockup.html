@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>수신함 목업 (M16)</title>
+<style>
+:root{
+  --bg:#FAF9F5; --surface:#FFFFFF; --rail:#F0EEE6;
+  --ink:#141413; --ink-2:#5E5D59; --ink-3:#87867F;
+  --line:#E8E6DC; --line-2:#F0EEE6; --dash:#CFCBBC;
+  --accent:#CC785C; --accent-bg:#F7E9E2; --accent-ink:#A9573C; --accent-hover:#BE6B50;
+  --wait:#B9791A; --wait-bg:#FBF3E2; --ok:#5E8C61; --ok-bg:#E8F0E8; --bad:#B5483A; --bad-bg:#FAECE9;
+  --serif:"Noto Serif KR",Georgia,serif;
+  --sans:"Pretendard Variable",Pretendard,"Malgun Gothic",system-ui,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#1F1E1B; --surface:#2A2926; --rail:#262522; --ink:#F2F0E8; --ink-2:#BDBAAE; --ink-3:#8F8C80;
+  --line:#3A3935; --line-2:#33322E; --dash:#4A4944; --accent:#D98A6E; --accent-bg:#3A2A24; --accent-ink:#E8A58C;
+  --wait:#D9A24A; --wait-bg:#3A3120; --ok:#86B58A; --ok-bg:#25322A; --bad:#D9776A; --bad-bg:#3A2522;}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:14px/1.55 var(--sans);color:var(--ink);background:var(--bg);display:flex;flex-direction:column;overflow:hidden}
+button,textarea,input{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+
+/* 목업 안내 띠 */
+.mock{flex:none;display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:8px 16px;background:var(--ink);color:var(--bg);font-size:12.5px}
+.mock b{font-weight:600}
+.seg{display:flex;background:rgba(255,255,255,.14);border-radius:8px;padding:2px}
+.seg button{padding:4px 10px;border-radius:6px;color:inherit;opacity:.75;font-size:12.5px}
+.seg button.on{background:var(--bg);color:var(--ink);opacity:1;font-weight:600}
+.mock .note{opacity:.7;margin-left:auto}
+
+.app{flex:1;min-height:0;display:grid;grid-template-columns:72px 340px minmax(0,1fr) 360px}
+.app[data-mode="1"]{grid-template-columns:72px 340px minmax(0,1fr)}
+.app[data-mode="2"]{grid-template-columns:72px minmax(0,1fr)}
+.app[data-mode="1"] .chat,.app[data-mode="2"] .list,.app[data-mode="2"] .detail,.app[data-mode="2"] .chat{display:none}
+.app[data-mode="2"] .chat2{display:flex}
+.chat2{display:none}
+
+/* rail */
+.rail{background:var(--rail);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:16px 0;gap:4px}
+.logo{font-family:var(--serif);font-weight:600;font-size:22px;color:var(--accent);margin-bottom:18px}
+.ri{width:56px;padding:8px 0 6px;border-radius:10px;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--ink-3);font-size:11px;position:relative}
+.ri svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.ri.on{background:#E6E3D8;color:var(--ink)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .ri.on{background:#3A3935}}
+.ri .n{position:absolute;top:3px;right:8px;min-width:16px;height:16px;border-radius:8px;background:var(--accent);color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center;padding:0 4px}
+.ri .n[hidden]{display:none}
+
+/* list */
+.list{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
+.list-h{padding:18px 18px 10px}
+.list-h h1{margin:0;font:600 20px var(--serif)}
+.list-h p{margin:2px 0 0;color:var(--ink-2);font-size:13px}
+.tools{display:flex;gap:6px;flex-wrap:wrap;padding:0 18px 10px;align-items:center}
+.chip{padding:3px 10px;border-radius:999px;border:1px solid var(--line);font-size:12px;color:var(--ink-2);background:var(--surface)}
+.chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.sort{margin-left:auto;font-size:12px;color:var(--ink-3)}
+.cards{flex:1;overflow:auto;padding:4px 12px 16px;display:flex;flex-direction:column;gap:8px}
+.grp{font-size:11.5px;color:var(--ink-3);padding:8px 6px 0;letter-spacing:.02em}
+.card{text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:block;width:100%}
+.card:hover{border-color:var(--dash)}
+.card.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.card .t{display:flex;gap:8px;align-items:center;margin-bottom:4px}
+.kind{font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px}
+.k-approve{background:var(--accent-bg);color:var(--accent-ink)}
+.k-answer{background:var(--wait-bg);color:var(--wait)}
+.k-review{background:var(--ok-bg);color:var(--ok)}
+.card .since{margin-left:auto;font-size:11.5px;color:var(--ink-3)}
+.card .ttl{font-weight:600;font-size:14px}
+.card .sum{color:var(--ink-2);font-size:12.5px;margin-top:2px}
+.empty{margin:auto;text-align:center;color:var(--ink-2);padding:40px 20px}
+.empty .big{font:600 18px var(--serif);color:var(--ink)}
+
+/* detail */
+.detail{min-height:0;overflow:auto;padding:22px 28px 40px}
+.detail .wrap{max-width:760px;margin:0 auto}
+.d-h{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.d-h h2{margin:0;font:600 20px var(--serif)}
+.sub{color:var(--ink-2);font-size:13px;margin:4px 0 16px}
+.stats{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.stat{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px 12px;min-width:110px}
+.stat .l{font-size:11.5px;color:var(--ink-3)}
+.stat .v{font-weight:600;font-size:16px;font-feature-settings:"tnum"}
+.stat.warn{border-color:var(--wait);background:var(--wait-bg)}
+.stat.warn .v{color:var(--wait)}
+.draft{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px 20px;font-family:var(--serif);line-height:1.85;font-size:15px;white-space:pre-wrap}
+.tag{display:inline-block;font:600 11px var(--sans);padding:1px 8px;border-radius:999px;background:var(--wait-bg);color:var(--wait);margin-left:6px;vertical-align:middle}
+.actions{margin-top:18px;position:sticky;bottom:0;background:linear-gradient(to top,var(--bg) 70%,transparent);padding:14px 0 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.btn{padding:9px 16px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-weight:600}
+.btn:hover{border-color:var(--dash)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.pri:hover{background:var(--accent-hover)}
+.btn.bad{color:var(--bad)}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+textarea.in,input.in{width:100%;border:1px solid var(--line);border-radius:10px;padding:9px 12px;background:var(--surface);resize:vertical}
+.fold{margin-top:14px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.fold summary{padding:10px 14px;cursor:pointer;font-weight:600;font-size:13px}
+.fold .b{padding:0 14px 12px;color:var(--ink-2);font-size:13px}
+.req{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:10px}
+.req .q{font-weight:600}
+.req .quote{color:var(--ink-3);font-size:12.5px;margin:2px 0 8px}
+.src{border-left:3px solid var(--dash);padding:2px 12px;margin:8px 0;color:var(--ink-2);font-size:13px}
+.src small{color:var(--ink-3)}
+
+/* chat */
+.chat{border-left:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;min-height:0}
+.chat-h{padding:14px 16px 10px;border-bottom:1px solid var(--line)}
+.chat-h b{font:600 15px var(--serif)}
+.ctx{display:inline-flex;gap:6px;align-items:center;margin-top:6px;font-size:11.5px;color:var(--ink-2);background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:2px 10px}
+.lock{margin-top:8px;font-size:11.5px;color:var(--ink-3)}
+.msgs{flex:1;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.m{max-width:92%;padding:9px 12px;border-radius:12px;font-size:13.5px;white-space:pre-wrap}
+.m.u{align-self:flex-end;background:var(--accent-bg);color:var(--ink)}
+.m.a{align-self:flex-start;background:var(--bg);border:1px solid var(--line)}
+.m .foot{margin-top:6px;font-size:11px;color:var(--ink-3)}
+.use{margin-top:8px}
+.sugg{padding:0 16px 8px;display:flex;gap:6px;flex-wrap:wrap}
+.sugg button{border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:12px;background:var(--bg);color:var(--ink-2)}
+.sugg button:hover{border-color:var(--accent);color:var(--accent-ink)}
+.composer{padding:10px 16px 14px;border-top:1px solid var(--line);display:flex;gap:8px}
+.composer input{flex:1;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--bg)}
+.cost{padding:0 16px 10px;font-size:11px;color:var(--ink-3)}
+
+/* chat2 (안 2) */
+.chat2{flex-direction:column;min-height:0}
+.chat2 .msgs{max-width:760px;width:100%;margin:0 auto;padding:24px 20px}
+.mini{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;align-self:stretch}
+.mini .ttl{font-weight:600}
+.mini .sum{font-size:12.5px;color:var(--ink-2);margin:2px 0 8px}
+
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:10px;font-size:13px;z-index:9;opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.on{opacity:1}
+
+/* 모바일: 목록 → 항목 → 채팅 순서로 한 칸씩 */
+.tabs{display:none}
+@media (max-width:900px){
+  .app,.app[data-mode="1"],.app[data-mode="2"]{grid-template-columns:56px minmax(0,1fr)}
+  .list,.detail,.chat{display:none;grid-column:2}
+  .app[data-pane="list"] .list{display:flex}
+  .app[data-pane="detail"] .detail{display:block}
+  .app[data-pane="chat"] .chat{display:flex}
+  .app[data-mode="1"][data-pane="chat"] .chat{display:none}
+  .tabs{display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--bg);position:sticky;top:0}
+  .tabs button{flex:1;padding:7px;border-radius:8px;border:1px solid var(--line);font-size:13px;background:var(--surface)}
+  .tabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+  .detail{padding:14px 16px 40px}
+  .mock .note{display:none}
+}
+</style>
+</head>
+<body>
+<div class="mock">
+  <b>수신함 목업</b>
+  <span class="seg" id="modeSeg">
+    <button data-m="3" class="on">안 3 · 목록 + 항목 채팅 (추천)</button>
+    <button data-m="1">안 1 · 목록만</button>
+    <button data-m="2">안 2 · 채팅이 수신함</button>
+  </span>
+  <span class="note">가상 데이터 · 서버 없음 · 눌러서 흐름만 확인 (결정은 실제로 안 저장됨)</span>
+</div>
+
+<div class="app" id="app" data-mode="3" data-pane="list">
+  <nav class="rail" aria-label="메뉴">
+    <div class="logo">A</div>
+    <a class="ri" href="#"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M7 20h10"/></svg>현황</a>
+    <a class="ri on" href="#"><svg viewBox="0 0 24 24"><path d="M4 13h4l2 3h4l2-3h4"/><path d="M4 13l2-7h12l2 7v5H4z"/></svg>수신함<span class="n" id="navN"></span></a>
+    <a class="ri" href="#"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg>채팅</a>
+    <a class="ri" href="#"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>프로젝트</a>
+    <a class="ri" href="#"><svg viewBox="0 0 24 24"><path d="M4 5h6l2 2h8v12H4z"/></svg>자료실</a>
+    <div style="flex:1"></div>
+    <a class="ri" href="#"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>이력</a>
+  </nav>
+
+  <section class="list" aria-label="내 차례">
+    <div class="tabs"><button data-p="list" class="on">목록</button><button data-p="detail">상세</button><button data-p="chat">물어보기</button></div>
+    <div class="list-h"><h1>수신함</h1><p id="sum"></p></div>
+    <div class="tools">
+      <button class="chip on" data-f="all">전체</button>
+      <button class="chip" data-f="approve">승인</button>
+      <button class="chip" data-f="answer">답하기</button>
+      <button class="chip" data-f="review" title="고도화 목록: M16a에는 없음">검수 (고도화)</button>
+      <button class="sort" id="sortBtn" title="정렬 바꾸기">오래 기다린 순 ▾</button>
+    </div>
+    <div class="cards" id="cards"></div>
+  </section>
+
+  <section class="detail" id="detail" aria-label="항목 상세"></section>
+
+  <aside class="chat" aria-label="이 항목에 대한 채팅">
+    <div class="tabs"><button data-p="list">목록</button><button data-p="detail">상세</button><button data-p="chat" class="on">물어보기</button></div>
+    <div class="chat-h">
+      <b>이 항목 물어보기</b><br>
+      <span class="ctx" id="ctx"></span>
+      <div class="lock">🔒 채팅은 읽고 설명·초안만 해요. 승인·반려·저장은 왼쪽 버튼으로만 돼요.</div>
+    </div>
+    <div class="msgs" id="msgs"></div>
+    <div class="sugg" id="sugg"></div>
+    <div class="composer"><input id="chatIn" placeholder="이 글에 대해 물어보세요" aria-label="채팅 입력"><button class="btn pri" id="chatSend">보내기</button></div>
+    <div class="cost">한 번 물을 때마다 실제 모델 호출 · 최대 약 $0.10 (보통 $0.01 안팎)</div>
+  </aside>
+
+  <section class="chat2" id="chat2" aria-label="채팅 수신함">
+    <div class="chat-h" style="max-width:760px;width:100%;margin:0 auto;border:0"><b>채팅</b> <span class="ctx">내 차례를 물어보는 대화</span></div>
+    <div class="msgs" id="msgs2"></div>
+    <div class="sugg" style="max-width:760px;width:100%;margin:0 auto" id="sugg2"></div>
+    <div class="composer" style="max-width:760px;width:100%;margin:0 auto;border:0"><input placeholder="예: 승인 대기 뭐 있어?" aria-label="채팅 입력"><button class="btn pri">보내기</button></div>
+  </section>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+const DRAFT1 = "저는 팀원이 모두 다른 시간대에 일하던 결제 서비스 개편 프로젝트에서 협업의 기준을 먼저 세우는 역할을 맡았습니다. 요구사항이 사람마다 달라 회의가 길어지는 문제가 있어, 변경 요청을 한 장짜리 양식으로 모으고 매주 목요일에 우선순위만 정하는 방식을 제안했습니다.\n\n그 결과 회의 시간이 주당 4시간에서 1시간으로 줄었고, 배포 직전 요구사항 변경은 6건에서 1건으로 감소했습니다. 이 경험으로 협업은 말을 잘하는 것보다 같은 기준으로 판단하는 구조를 만드는 일이라고 배웠습니다. 한빛소프트의 백엔드 팀에서도 서비스 간 의존이 많은 환경에서 먼저 기준을 맞추는 사람이 되겠습니다.";
+const DRAFT2 = "데이터는 결정을 바꿀 때 의미가 있다고 생각해 분석 직무를 지원했습니다. 학부 때 동아리 회원 이탈 문제를 다루며 설문 응답 214건을 정리했고, 가입 후 2주 안에 활동이 없는 회원의 이탈률이 높다는 점을 찾아 환영 메시지 순서를 바꿨습니다. 누리전자의 가전 사용 데이터는 ...";
+
+const ITEMS = [
+  {id:1,kind:"approve",proj:"한빛소프트 · 백엔드 개발",q:"문항 2 · 협업 경험",since:"3시간 전",wait:180,
+    sum:"점수 8.4 · 782/800자 · 3라운드 끝에 통과",
+    stats:[["점수","8.4 / 10"],["글자 수","782 / 800"],["라운드","3 / 5"],["비용","$0.31"]],
+    draft:DRAFT1,
+    notes:"통과 점수(8점)를 넘었지만 자동 승인은 안 해요. 사람이 승인해야 최종본이 돼요.",
+    chat:{
+      "이 글 약점이 뭐야":"리뷰어 점수에서 가장 낮은 항목은 '회사 핏'(7.2)이에요.\n· 마지막 문장이 '의존이 많은 환경'이라고만 해서 이 회사 사업과 이어지지 않아요.\n· '4시간→1시간', '6건→1건'은 이력서 3쪽에 있는 수치라 근거 확인은 통과했어요.\n(검수 전 · 위 설명은 모델이 쓴 거라 틀릴 수 있어요)",
+      "수정 요청 초안 써 줘":"마지막 문단을 회사 소개에 있는 사업 내용과 직접 연결해 주세요. 수치와 경험은 그대로 두고, 맺음 두 문장만 바꿔 주세요.",
+      "근거는 어디서 나왔어?":"'회의 4시간→1시간'은 이력서의 '결제 개편 프로젝트' 항목(자료실 · 이력서.md 2번째 불릿)에서 왔어요. '변경 6건→1건'도 같은 항목이에요."},
+    sugg:["이 글 약점이 뭐야","수정 요청 초안 써 줘","근거는 어디서 나왔어?"]},
+  {id:2,kind:"approve",proj:"누리전자 · 데이터 분석",q:"문항 1 · 지원동기",since:"1시간 전",wait:60,
+    sum:"점수 7.6 · 1,042/1,000자 · 42자 초과, 5라운드 상한",
+    stats:[["점수","7.6 / 10"],["글자 수","1,042 / 1,000","warn"],["라운드","5 / 5"],["비용","$0.48"]],
+    draft:DRAFT2,
+    notes:"라운드 상한까지 갔지만 글자 수를 못 맞췄어요. 승인은 되지만 제출 전에 42자를 줄여야 해요.",
+    chat:{
+      "이 글 약점이 뭐야":"분량이 가장 큰 문제예요(42자 초과). 점수는 '근거 일치'가 낮은데, '214건'이라는 숫자가 자료실에서 찾아지지 않았어요.\n(검수 전)",
+      "수정 요청 초안 써 줘":"1,000자 이내로 줄여 주세요. 도입 문장은 유지하고, 설문 214건 수치는 자료에 있는 값인지 확인하거나 빼 주세요.",
+      "근거는 어디서 나왔어?":"'동아리 이탈 문제'는 자료실 '활동 정리.md'에 있지만, '214건'은 어디에도 없어요. 사실이면 내 경험 입력칸에 근거를 적어 주세요."},
+    sugg:["이 글 약점이 뭐야","수정 요청 초안 써 줘","근거는 어디서 나왔어?"]},
+  {id:3,kind:"answer",proj:"새벽물산 · 서비스 기획",q:"부족한 정보 2개",since:"어제",wait:1400,
+    sum:"공고 요구사항 중 내 자료에 근거가 없는 것 2개",
+    reqs:[
+      {q:"A/B 테스트 설계 경험",quote:"공고: \"A/B 테스트를 설계하고 결과를 해석할 수 있는 분\""},
+      {q:"SQL로 직접 지표를 뽑아 본 경험",quote:"공고: \"SQL을 활용한 지표 분석 경험\""}],
+    chat:{
+      "이 질문 뭘 묻는 거야":"공고가 'A/B 테스트를 설계하고 해석'을 요구하는데, 내 자료에는 실험을 설계한 기록이 없어요. 가설·기간·지표·결과를 한두 줄로 적으면 근거로 쓰여요. 경험이 없으면 '없음'이라고 적어도 돼요(지어내지 않아요).",
+      "답변 초안 써 줘":"초안(자료 '활동 정리.md' 기반): \"동아리 신규 회원 환영 메시지 순서를 두 가지로 나눠 2주간 비교했고, 활동 시작 비율을 기준으로 판단했습니다.\" → 사실과 다르면 고쳐서 넣어 주세요.",
+      "SQL은 뭘 적어야 해?":"어떤 데이터에서 무엇을 뽑았는지(예: 수강 신청 로그에서 주차별 이탈 수) 한 줄이면 충분해요."},
+    sugg:["이 질문 뭘 묻는 거야","답변 초안 써 줘","SQL은 뭘 적어야 해?"]},
+  {id:4,kind:"review",proj:"한빛소프트 · 백엔드 개발",q:"회사 조사 검수",since:"2일 전",wait:2900,
+    sum:"검수 전 · 출처 5개 인용 · 사람이 확인해야 근거로 쓰임",
+    facts:[["사업은 결제 중개와 가맹점 정산 서비스를 중심으로 한다","\"가맹점 정산 자동화 서비스를 확대하고…\"","회사 소개 페이지"],["최근 해외 결제 지원을 시작했다","\"올해부터 3개 통화 결제를 지원합니다\"","보도자료"]],
+    chat:{
+      "이 조사에서 확인할 것은?":"'출처'와 '인용문'이 일치하는지 눈으로 보시면 돼요. 인용문은 코드가 검색 결과 원문과 대조해 통과한 것만 남겼어요. 모델이 쓴 설명(왼쪽 문장)은 검증 안 된 요약이에요.",
+      "버려진 항목은 없었어?":"이번 조사에서는 인용 대조에서 탈락한 항목이 1개 있었어요(원문에 없는 문구)."},
+    sugg:["이 조사에서 확인할 것은?","버려진 항목은 없었어?"]}
+];
+
+let items = ITEMS.map(x=>({...x,chatLog:[]}));
+let sel = items[0].id, filter = "all", sortBy = "wait", mode = "3";
+const $ = s => document.querySelector(s);
+const KIND = {approve:["승인","k-approve"],answer:["답하기","k-answer"],review:["검수","k-review"]};
+const esc = s => String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("on");clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove("on"),2200)}
+
+function visible(){
+  let v = items.filter(i=>filter==="all"||i.kind===filter);
+  v.sort(sortBy==="wait" ? (a,b)=>b.wait-a.wait : (a,b)=>a.proj.localeCompare(b.proj,"ko")||b.wait-a.wait);
+  return v;
+}
+function renderList(){
+  const n = items.length;
+  $("#sum").textContent = n ? `내 차례 ${n}건 — 승인 ${items.filter(i=>i.kind==="approve").length} · 답하기 ${items.filter(i=>i.kind==="answer").length} · 검수 ${items.filter(i=>i.kind==="review").length}` : "지금 할 일이 없어요";
+  const nn=$("#navN"); nn.textContent=n; nn.hidden=!n;
+  $("#sortBtn").textContent = (sortBy==="wait"?"오래 기다린 순":"프로젝트별")+" ▾";
+  const v = visible();
+  if(!v.length){ $("#cards").innerHTML = `<div class="empty"><div class="big">내 차례가 없어요 ✓</div><p>새 지원을 보내거나, 진행 중인 글이 끝나면 여기에 나타나요.</p><button class="btn pri" onclick="toast('발신함으로 이동 (목업)')">발신함 열기</button></div>`; return; }
+  let html="", last="";
+  for(const i of v){
+    if(sortBy==="proj" && i.proj!==last){ html+=`<div class="grp">${esc(i.proj)}</div>`; last=i.proj; }
+    const [kl,kc]=KIND[i.kind];
+    html+=`<button class="card ${i.id===sel?"on":""}" data-id="${i.id}"><div class="t"><span class="kind ${kc}">${kl}</span><span class="since">${esc(i.since)}</span></div><div class="ttl">${esc(sortBy==="proj"?i.q:i.proj)}</div><div class="sum">${esc(sortBy==="proj"?i.sum:i.q+" · "+i.sum)}</div></button>`;
+  }
+  $("#cards").innerHTML = html;
+}
+function cur(){return items.find(i=>i.id===sel)}
+
+function renderDetail(){
+  const i = cur(), d = $("#detail");
+  const tabs = `<div class="tabs"><button data-p="list">← 목록</button><button data-p="detail" class="on">상세</button><button data-p="chat">물어보기</button></div>`;
+  if(!i){ d.innerHTML = tabs+`<div class="empty"><div class="big">항목을 고르세요</div></div>`; renderChat(); return; }
+  let b="";
+  const [kl,kc]=KIND[i.kind];
+  b+=`<div class="d-h"><h2>${esc(i.proj)}</h2><span class="kind ${kc}">${kl}</span></div><div class="sub">${esc(i.q)} · ${esc(i.since)}부터 기다리는 중</div>`;
+  if(i.kind==="approve"){
+    b+=`<div class="stats">${i.stats.map(s=>`<div class="stat ${s[2]||""}"><div class="l">${s[0]}</div><div class="v">${s[1]}</div></div>`).join("")}</div>`;
+    b+=`<div class="draft">${esc(i.draft)}</div><div class="sub" style="margin-top:8px">모델이 만든 글 <span class="tag">검수 전</span> ${esc(i.notes)}</div>`;
+    b+=`<details class="fold"><summary>라운드별 변화 보기 (3)</summary><div class="b">1라운드 6.9 → 2라운드 7.8 → 3라운드 8.4. 2라운드에서 수치 근거가 추가됐고 3라운드에서 분량이 줄었어요. (실제 화면은 기존 '루프 보기' 그대로)</div></details>`;
+    b+=`<div class="actions"><textarea class="in" id="cmt" rows="2" placeholder="수정 요청·반려 사유 (선택, 수정 요청이면 필요)"></textarea><div class="row" style="margin-top:8px"><button class="btn pri" data-act="approve">승인</button><button class="btn" data-act="revise">수정 요청</button><button class="btn bad" data-act="reject">반려</button></div></div>`;
+  } else if(i.kind==="answer"){
+    b+=`<p class="sub" style="margin-top:0">공고가 요구하지만 내 자료에서 근거를 못 찾은 것이에요. 사실만 적어 주세요. 비워 두면 글에 쓰지 않아요.</p>`;
+    b+=i.reqs.map((r,k)=>`<div class="req"><div class="q">${esc(r.q)}</div><div class="quote">${esc(r.quote)}</div><textarea class="in ans" rows="2" placeholder="내 경험을 한두 줄로 (없으면 '없음')" data-k="${k}"></textarea></div>`).join("");
+    b+=`<div class="actions"><div class="row"><button class="btn pri" data-act="saveans">답 저장</button><span class="sub" style="margin:0">저장하면 작성 때 근거 자료로 쓰여요</span></div></div>`;
+  } else {
+    b+=`<p class="sub" style="margin-top:0">웹에서 찾은 회사 정보예요. 인용문은 코드가 원문과 일치하는지 확인했고, 맨 위 문장은 모델의 요약이라 검증 전이에요.</p>`;
+    b+=i.facts.map(f=>`<div class="req"><div class="q">${esc(f[0])} <span class="tag">검수 전</span></div><div class="src">${esc(f[1])}<br><small>출처: ${esc(f[2])} ↗</small></div></div>`).join("");
+    b+=`<div class="actions"><div class="row"><button class="btn pri" data-act="verify">검수 완료</button><button class="btn" data-act="redo">다시 조사</button><span class="sub" style="margin:0">검수 완료해야 작성에 근거로 쓰여요</span></div></div>`;
+  }
+  d.innerHTML = tabs + `<div class="wrap">${b}</div>`;
+  renderChat();
+}
+
+function msg(cls,txt,extra=""){return `<div class="m ${cls}">${esc(txt)}${extra}</div>`}
+function renderChat(){
+  const i = cur();
+  $("#ctx").textContent = i ? `📎 ${i.proj} · ${i.q}` : "항목을 고르면 연결돼요";
+  const log = i ? i.chatLog : [];
+  $("#msgs").innerHTML = (log.length?"":`<div class="m a">이 항목의 글·점수·근거를 알고 있어요. 아래 질문을 누르거나 직접 물어보세요.</div>`) + log.map(m=>m.r==="u"?msg("u",m.t):msg("a",m.t, m.draft?`<div class="use"><button class="btn" data-use="${esc(m.draft)}">초안을 입력칸에 넣기</button></div>`:"")+"").join("");
+  $("#sugg").innerHTML = i ? i.sugg.map(s=>`<button data-s="${esc(s)}">${esc(s)}</button>`).join("") : "";
+  const m=$("#msgs"); m.scrollTop=m.scrollHeight;
+}
+function ask(text){
+  const i=cur(); if(!i||!text) return;
+  i.chatLog.push({r:"u",t:text});
+  const a = i.chat[text] || "(목업) 실제로는 모델이 이 항목의 글과 점수를 읽고 답해요. 여기서는 준비된 질문만 답해요.";
+  const isDraft = /초안/.test(text) && i.kind!=="review";
+  i.chatLog.push({r:"a",t:a,draft:isDraft?a.replace(/^초안[^:]*:\s*/,""):""});
+  renderChat();
+}
+
+/* 안 2 */
+function renderChat2(){
+  const mini = items.map(i=>`<div class="mini"><div class="row"><span class="kind ${KIND[i.kind][1]}">${KIND[i.kind][0]}</span><span class="since" style="margin-left:auto;font-size:11.5px;color:var(--ink-3)">${esc(i.since)}</span></div><div class="ttl">${esc(i.proj)}</div><div class="sum">${esc(i.q)} · ${esc(i.sum)}</div><div class="row"><button class="btn pri" data-act2="${i.id}">${i.kind==="approve"?"승인":i.kind==="answer"?"답하러 가기":"검수 완료"}</button><button class="btn" data-open="${i.id}">열어서 보기</button></div></div>`).join("");
+  $("#msgs2").innerHTML = msg("u","오늘 내가 할 거 뭐 있어?") + (items.length? msg("a",`내 차례가 ${items.length}건 있어요. 오래 기다린 것부터 보여 드릴게요.`)+mini+msg("a","승인·반려는 카드의 버튼으로만 돼요. 제가 대신 누를 수는 없어요.") : msg("a","지금은 할 일이 없어요 ✓"));
+  $("#sugg2").innerHTML = ["2번 왜 막혔어?","가장 급한 건?","승인 전에 뭘 봐야 해?"].map(s=>`<button onclick="toast('채팅 응답은 안 3 화면에서 체험해 보세요')">${s}</button>`).join("");
+}
+
+function resolve(msgText){
+  const idx = items.findIndex(i=>i.id===sel);
+  items.splice(idx,1);
+  const v=visible(); sel = v.length ? v[Math.min(idx,v.length-1)].id : null;
+  toast(msgText); renderAll();
+  if(window.innerWidth<=900) setPane("list");
+}
+function renderAll(){renderList();renderDetail();renderChat2()}
+function setPane(p){$("#app").dataset.pane=p;document.querySelectorAll(".tabs button").forEach(b=>b.classList.toggle("on",b.dataset.p===p))}
+
+document.addEventListener("click",e=>{
+  const t=e.target.closest("button"); if(!t) return;
+  if(t.dataset.m){mode=t.dataset.m;$("#app").dataset.mode=mode;document.querySelectorAll("#modeSeg button").forEach(b=>b.classList.toggle("on",b===t));return}
+  if(t.dataset.f){filter=t.dataset.f;document.querySelectorAll(".tools .chip").forEach(b=>b.classList.toggle("on",b===t));const v=visible();if(!v.find(i=>i.id===sel))sel=v.length?v[0].id:null;renderAll();return}
+  if(t.id==="sortBtn"){sortBy=sortBy==="wait"?"proj":"wait";renderList();return}
+  if(t.classList.contains("card")){sel=+t.dataset.id;renderAll();if(window.innerWidth<=900)setPane("detail");return}
+  if(t.dataset.p){setPane(t.dataset.p);return}
+  if(t.dataset.s){ask(t.dataset.s);return}
+  if(t.dataset.use){const c=$("#cmt")||document.querySelector(".ans");if(c){c.value=t.dataset.use;toast("입력칸에 넣었어요. 고쳐서 직접 보내세요");if(window.innerWidth<=900)setPane("detail")}return}
+  if(t.dataset.open){sel=+t.dataset.open;document.querySelector('#modeSeg [data-m="3"]').click();renderAll();return}
+  if(t.dataset.act2){sel=+t.dataset.act2;const i=cur();if(i.kind==="approve"){resolve("승인했어요 (카드 버튼)")}else{document.querySelector('#modeSeg [data-m="3"]').click();renderAll()}return}
+  const a=t.dataset.act; if(!a) return;
+  if(a==="approve") resolve("승인했어요 → 최종본으로 저장됨");
+  else if(a==="reject") resolve("반려했어요");
+  else if(a==="revise"){const c=$("#cmt").value.trim(); if(!c){toast("수정 요청 내용을 적어 주세요");$("#cmt").focus();return} resolve("수정 요청을 보냈어요 → 다시 쓰는 중")}
+  else if(a==="saveans"){const any=[...document.querySelectorAll(".ans")].some(x=>x.value.trim()); if(!any){toast("한 칸 이상 적어 주세요 (없으면 '없음')");return} resolve("답을 저장했어요 → 작성 때 근거로 쓰여요")}
+  else if(a==="verify") resolve("검수 완료 → 작성에 근거로 쓰여요");
+  else if(a==="redo") toast("다시 조사 (목업)");
+});
+$("#chatSend").onclick=()=>{const v=$("#chatIn");ask(v.value.trim());v.value=""};
+$("#chatIn").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();$("#chatSend").click()}});
+renderAll();
+</script>
+</body>
+</html>

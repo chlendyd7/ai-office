@@ -96,7 +96,7 @@ ADDED_COLUMNS = {
 
 # Numbered migrations after the v1 baseline (SCHEMA + ADDED_COLUMNS, which every database already has). Each is a list of
 # statements run in ONE transaction together with the version bump: it either applies completely or not at all.
-# v2: projects, deliverables and what they use (see docs/design-task-schema.md). No foreign keys on purpose: deletes are
+# v2: projects, deliverables and what they use (see docs/design/platform/design-task-schema.md). No foreign keys on purpose: deletes are
 # done by one function in one transaction and `integrity_problems` audits what is left.
 MIGRATIONS: dict[int, list[str]] = {
     2: [
@@ -140,7 +140,7 @@ MIGRATIONS: dict[int, list[str]] = {
     ],
     # v3: per-project settings (models per agent, loop settings...), declared by the office, stored as JSON
     3: ["ALTER TABLE projects ADD COLUMN settings TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings))"],
-    # v4: chats (docs/design-chat.md). A message's `meta` holds what is not text: for a tool message the agent called, its arguments, cost and run.
+    # v4: chats (docs/design/agents/design-chat.md). A message's `meta` holds what is not text: for a tool message the agent called, its arguments, cost and run.
     4: [
         """CREATE TABLE chats (
             id         TEXT PRIMARY KEY,

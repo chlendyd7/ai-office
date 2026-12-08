@@ -1,4 +1,4 @@
-"""Choosing the LLM provider and typing its key on a screen (docs/design-llm-providers.md). No real provider is called: every client gets a MockTransport."""
+"""Choosing the LLM provider and typing its key on a screen (docs/design/platform/design-llm-providers.md). No real provider is called: every client gets a MockTransport."""
 import json
 
 import httpx

@@ -1,4 +1,4 @@
-"""Which model a provider can call: a model of another family is swapped for the one of the same tier (docs/design-llm-providers.md).
+"""Which model a provider can call: a model of another family is swapped for the one of the same tier (docs/design/platform/design-llm-providers.md).
 
 The settings name models like "claude-haiku-4-5" in many places. When the provider is GPT those names cannot be sent, and a person should not
 have to edit every one: `pricing.json` gives each model a `family` and a `tier`, and a `tiers` table says which model of a family serves a tier.

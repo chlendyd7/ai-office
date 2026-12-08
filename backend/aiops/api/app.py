@@ -2078,7 +2078,7 @@ def create_app(data_dir: str | Path = BACKEND / "data", engine: Engine | None = 
             raise HTTPException(409, str(e))
         return {"deleted": cid}
 
-    # ---- chat: talk in plain words, the model calls the agents (docs/design-chat.md) ----
+    # ---- chat: talk in plain words, the model calls the agents (docs/design/agents/design-chat.md) ----
     chats = Chats(store.db)
     chat = Chat(store=store, chats=chats, llm_factory=eng.llm_factory, prices=eng.prices, registry=agents_reg, dart_factory=make_dart, link_fetch=fetch_link,
                 dart_cache=Path(data_dir) / "dart_corp_codes.json", defaults=lambda: office_or_400(OUTBOX_OFFICE).clean_settings(global_defaults()))

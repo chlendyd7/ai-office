@@ -1,4 +1,4 @@
-"""Which LLM provider real calls go to, and the keys it needs (docs/design-llm-providers.md).
+"""Which LLM provider real calls go to, and the keys it needs (docs/design/platform/design-llm-providers.md).
 
 The provider and its keys live in environment variables; a person can set them from a screen, which writes `backend/.env` (git-ignored) and
 updates the running process, so no restart is needed. Values are never read out: only whether a variable is set.
