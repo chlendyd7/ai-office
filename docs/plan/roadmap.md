@@ -18,7 +18,6 @@
 | 고도화 | H1 검수 카드 / "검수해야 쓰기" 옵션, H2 게이트별 자동 진행 | M16b + 별도 설계 | – | [수신함 설계 §고도화](../design/ui/design-m16-inbox.md) |
 | 검토 | 문서 재편 독립 검토 | docs-restructure 완료·커밋 | 읽기 전용(+ 그 문서 머리글·결과 절) | [active/docs-restructure-review.md](active/docs-restructure-review.md) |
 | 검토 | 수신함 M16a 독립 검토 | inbox-m16a 완료·커밋 | 읽기 전용(+ 그 문서 머리글·결과 절) | [active/inbox-m16a-review.md](active/inbox-m16a-review.md) |
-| 토큰 | 세션 토큰 사용량 측정 스크립트 | – | `scripts/session_usage.py`, 테스트, `.gitignore` | [active/session-usage.md](active/session-usage.md) |
 | 도구 | worktree별 미리보기 서버(포트 8770~8799) | – | `scripts/worktree.py`, 테스트 | [active/preview-server.md](active/preview-server.md) |
 | 검토 | 미리보기 서버 독립 검토(종료 안전 가드, 죽는 현상 재현) | preview-server 완료 + 가드 테스트 보강 | 읽기 전용 | [active/preview-server-review.md](active/preview-server-review.md) |
 | 조사 | 화면 개선 후보(C1·C2·C9·A8·B2)가 기대는 데이터가 기록에 있는지 확인 | – | 읽기 전용(+ 그 문서의 결과 절) | [active/data-check.md](active/data-check.md) |
