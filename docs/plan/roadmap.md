@@ -22,6 +22,7 @@
 | 도구 | Codex 지원(`AGENTS.md`) | – | `AGENTS.md`, 테스트 | [active/codex-support.md](active/codex-support.md) |
 | 도구 | worktree별 미리보기 서버(포트 8770~8799) | – | `scripts/worktree.py`, 테스트 | [active/preview-server.md](active/preview-server.md) |
 | 검토 | 미리보기 서버 독립 검토(종료 안전 가드, 죽는 현상 재현) | preview-server 완료 + 가드 테스트 보강 | 읽기 전용 | [active/preview-server-review.md](active/preview-server-review.md) |
+| 조사 | 화면 개선 후보(C1·C2·C9·A8·B2)가 기대는 데이터가 기록에 있는지 확인 | – | 읽기 전용(+ 그 문서의 결과 절) | [active/data-check.md](active/data-check.md) |
 | 도구 | 역할 문서 4종 + 세션 시작 시 역할 주입 (1단계: 커맨드·테스트 / 2단계: worktree.py·CLAUDE.md) | 1단계 –, 2단계 preview-server·docs-restructure 병합 | 1단계 `.claude/commands/`, `backend/tests/test_roles.py` (역할 문서는 작성됨). 2단계 `scripts/worktree.py`, `.gitignore`, `CLAUDE.md` | [active/role-injection.md](active/role-injection.md) |
 
 **지금 동시에 돌릴 수 있는 것:** 문서 재편 검토(읽기 전용), 세션 사용량 스크립트, Codex 지원, 미리보기 서버 — 범위가 서로 겹치지 않는다(`scripts/session_usage.py` ↔ `scripts/worktree.py`는 다른 파일). M16a 작업 세션은 진행 중. M16a 검토는 M16a가 끝나고 커밋된 뒤에.
